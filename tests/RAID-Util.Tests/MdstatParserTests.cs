@@ -120,4 +120,27 @@ public class MdstatParserTests
         Assert.Equal("md0", MdstatParser.NormalizeName("/dev/md0"));
         Assert.Equal("md0", MdstatParser.NormalizeName("md0:0"));
     }
+
+    [Fact]
+    public void MemberArraysIncludeVirtioDisks()
+    {
+        const string mdstat = """
+            Personalities : [raid1] [raid5]
+            md0 : active raid5 vdc[1] vdd[2] vdb[0]
+                  10475520 blocks super 1.2 level 5, 512k chunk, algorithm 2 [3/3] [UUU]
+
+            md1 : active raid1 sda1[0] nvme0n1p1[1]
+                  976630336 blocks super 1.2 [2/2] [UU]
+
+            unused devices: <none>
+            """;
+
+        var members = MdstatParser.ParseMemberArrays(mdstat);
+
+        Assert.Equal("md0", members["vdb"]);
+        Assert.Equal("md0", members["vdc"]);
+        Assert.Equal("md0", members["vdd"]);
+        Assert.Equal("md1", members["sda"]);
+        Assert.Equal("md1", members["nvme0n1"]);
+    }
 }

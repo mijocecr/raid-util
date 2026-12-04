@@ -39,6 +39,32 @@ public static class MdstatParser
         return names;
     }
 
+    /// <summary>
+    /// Mapa disco físico → array activo, leído de las cabeceras de /proc/mdstat.
+    /// Permite que la vista de discos marque vdb/vdc/vdd (u otros nombres) como
+    /// miembros de RAID en vez de mostrarlos como libres.
+    /// </summary>
+    public static Dictionary<string, string> ParseMemberArrays(string mdstat)
+    {
+        var members = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var raw in mdstat.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            var header = ArrayHeader.Match(line);
+            if (!header.Success)
+                continue;
+
+            var arrayName = NormalizeName(header.Groups[1].Value);
+            var devicesPart = line[header.Groups[0].Length..];
+
+            foreach (var device in DeviceNames.FindDeviceNames(devicesPart))
+                members[DeviceNames.BaseName(device)] = arrayName;
+        }
+
+        return members;
+    }
+
     public static string NormalizeName(string arrayName)
     {
         var name = arrayName.Replace('\\', '/').Split('/').Last();

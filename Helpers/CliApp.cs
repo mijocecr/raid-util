@@ -1069,7 +1069,7 @@ namespace RAID_Util.Helpers
                 return;
             }
 
-            config.LogsPath = logsPath;
+            config.LogsPath = PathUtil.ExpandHome(logsPath);
             config.LogLevel = index.Value;
 
             try

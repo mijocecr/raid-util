@@ -1689,86 +1689,81 @@ public partial class RaidView : UserControl
     }
 
     
+   
+   
     private async void OnCreateArrayClicked(object? sender, RoutedEventArgs e)
-{
-    var parent = GetWindow();
-    var service = RaidService.Instance;
-
-    var allDisks = await service.GetAllDisksAsync();
-    var nodes = RaidService.Nodes;
-
-    var freeDisks = allDisks
-        .Where(d =>
-            (d.RaidMembership == RaidMembership.None ||
-             d.Role.Equals("removed", StringComparison.OrdinalIgnoreCase)) &&
-            !d.IsMounted &&
-            (d.Children == null || d.Children.Count == 0) &&
-            !d.IsSystemDisk)
-        .ToList();
-
-    if (freeDisks.Count == 0)
     {
-        await new InfoDialog("No disks", "No free disks available to create a RAID array.")
-            .ShowDialog(parent);
-        return;
-    }
+        var parent = GetWindow();
+        var service = RaidService.Instance;
 
-    var dialog = new CreateArrayDialog(freeDisks);
-    var result = await dialog.ShowDialog<CreateArrayResult?>(parent);
+        var allDisks = await service.GetAllDisksAsync();
 
-    if (result == null)
-        return;
+        var freeDisks = allDisks
+            .Where(d =>
+                (d.RaidMembership == RaidMembership.None ||
+                 d.Role.Equals("removed", StringComparison.OrdinalIgnoreCase)) &&
+                !d.IsMounted &&
+                (d.Children == null || d.Children.Count == 0) &&
+                !d.IsSystemDisk)
+            .ToList();
 
-    // ============================
-    // ⭐ Diálogo modal + Task.Run
-    // ============================
-    var loading = new LoadingDialog("Creating RAID array...");
-    var loadingTask = loading.ShowDialog(parent);
+        if (freeDisks.Count == 0)
+        {
+            await new InfoDialog("No disks", "No free disks available to create a RAID array.")
+                .ShowDialog(parent);
+            return;
+        }
 
-    bool ok = false;
+        var dialog = new CreateArrayDialog(freeDisks);
+        var result = await dialog.ShowDialog<CreateArrayResult?>(parent);
 
-    try
-    {
-        ok = await Task.Run(async () =>
+        if (result == null)
+            return;
+
+        var loading = new LoadingDialog("Creating RAID array...");
+        var loadingTask = loading.ShowDialog(parent);
+
+        bool ok = false;
+
+        try
         {
             if (IsFakeMode)
             {
                 CreateFakeArray(result);
-                return true;
+                ok = true;
             }
             else
             {
-                return await CreateRealArray(result);
+                ok = await Task.Run(() =>
+                    service.CreateArray(result.Level, result.Disks, result.FriendlyName));
             }
-        });
-    }
-    catch (Exception ex)
-    {
-        loading.Close();
+        }
+        catch (Exception ex)
+        {
+            NotificadorLinux.Enviar($"Error creating array:\n{ex.Message}", 6000, "critical");
+            return;
+        }
+        finally
+        {
+            loading.Close();
+            await loadingTask;
+        }
 
-        NotificadorLinux.Enviar($"Error creating array:\n{ex.Message}", 6000, "critical");
-        return;
-    }
+        if (!ok)
+        {
+            NotificadorLinux.Enviar("Error creating RAID array.", 6000, "critical");
 
-    loading.Close();
+            await new InfoDialog("Error", "Failed to create RAID array.")
+                .ShowDialog(parent);
 
-    if (!ok)
-    {
-        NotificadorLinux.Enviar("Error creating RAID array.", 6000, "critical");
+            return;
+        }
 
-        await new InfoDialog("Error", "Failed to create RAID array.")
+        await new InfoDialog("Success", "RAID array created successfully.")
             .ShowDialog(parent);
 
-        return;
+        await LoadRaidAsync(true);
     }
-
-    await new InfoDialog("Success", "RAID array created successfully.")
-        .ShowDialog(parent);
-
-    await LoadRaidAsync(true);
-}
-
-    
     
     
 

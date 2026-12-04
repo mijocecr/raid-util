@@ -57,7 +57,33 @@ public class RaidService
             return Task.FromResult(new List<RaidDiskInfo>());
         }
 
-        return Task.FromResult(DiskService.GetAllDisks());
+        var disks = DiskService.GetAllDisks();
+
+        // lsblk no dice a qué array pertenece un disco. Completar la información
+        // desde /proc/mdstat para que la GUI/CLI no muestre miembros activos como
+        // discos libres (importante en virtio: vdb, vdc…).
+        try
+        {
+            var mdstat = File.ReadAllText("/proc/mdstat");
+            var members = MdstatParser.ParseMemberArrays(mdstat);
+
+            foreach (var disk in disks)
+            {
+                if (!members.TryGetValue(disk.Name, out var arrayName))
+                    continue;
+
+                disk.ArrayName = arrayName;
+                disk.Role = "active";
+                disk.State = "OK";
+                disk.RaidMembership = RaidMembership.Active;
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Debug($"[RAID] No se pudo leer /proc/mdstat: {ex.Message}");
+        }
+
+        return Task.FromResult(disks);
     }
 
 
@@ -393,15 +419,15 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
 
         foreach (var l in lines)
         {
-            var m = Regex.Match(l, @"\/dev\/(sd[a-z]\d*|nvme\d+n\d+p\d+)");
-            if (!m.Success)
+            var devName = DeviceNames.FindDevicePaths(l).FirstOrDefault();
+            if (devName is null)
                 continue;
 
-            var devName = m.Groups[1].Value;
-            if (processed.Contains(devName))
+            var baseName = DeviceNames.BaseName(devName);
+            if (processed.Contains(baseName))
                 continue;
 
-            processed.Add(devName);
+            processed.Add(baseName);
 
             var diskInfo = await GetDiskInfo(devName);
 
@@ -494,13 +520,10 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
             if (line.Contains("inactive") || line.Contains("0 blocks"))
                 continue;
 
-            var diskMatches = Regex.Matches(line, @"(sd[a-z]\d*|nvme\d+n\d+p\d+)");
             var disks = new List<RaidDiskInfo>();
 
-            foreach (Match dm in diskMatches)
+            foreach (var devName in DeviceNames.FindDeviceNames(line).Distinct())
             {
-                var devName = dm.Value;
-
                 var diskInfo = await GetDiskInfo(devName);
                 diskInfo.ArrayName = arrayName;
                 diskInfo.Role = "active";
@@ -1124,16 +1147,8 @@ public async Task<bool> AutoAssemble()
 
     private async Task<RaidDiskInfo> GetDiskInfo(string device)
 {
-    // Normalizar nombre
-    var name = device.Replace("/dev/", "").Trim();
-
-    // sda1 → sda
-    if (Regex.IsMatch(name, @"^sd[a-z][0-9]+$"))
-        name = name.Substring(0, 3);
-
-    // nvme0n1p1 → nvme0n1
-    if (Regex.IsMatch(name, @"^nvme[0-9]+n[0-9]+p[0-9]+$"))
-        name = name.Split('p')[0];
+    // Normalizar nombre (sda1 → sda, vdb1 → vdb, nvme0n1p1 → nvme0n1…)
+    var name = DeviceNames.BaseName(device);
 
     // Obtener JSON de lsblk
     var json = await RunCleanAsync("lsblk", "-J", InputValidation.NormalizeDevicePath(name));
@@ -2209,31 +2224,48 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
             return false;
         }
 
-        string[] possiblePaths =
-        {
-            "/etc/mdadm/mdadm.conf",
-            "/etc/mdadm.conf"
-        };
+        var confPath = MdadmConf.ResolvePath();
+        var confDir = Path.GetDirectoryName(confPath);
 
-        var confPath = possiblePaths.FirstOrDefault(File.Exists)
-                       ?? possiblePaths[0];
+        LogService.Info($"[MDADM] Usando {confPath}");
 
-        if (!File.Exists(confPath))
+        string? existing = null;
+
+        try
         {
-            LogService.Info("[MDADM] Archivo no existe. Creándolo...");
-            File.WriteAllText(confPath,
-                "DEVICE partitions\n" +
-                "MAILADDR root\n\n"
-            );
+            if (File.Exists(confPath))
+                existing = File.ReadAllText(confPath);
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"[MDADM] No se pudo leer {confPath}; se regenerará: {ex.Message}");
         }
 
-        var tempFile = "/tmp/mdadm.conf.new";
-        File.WriteAllText(tempFile,
-            "DEVICE partitions\n" +
-            "MAILADDR root\n\n" +
-            stdout.Trim() + Environment.NewLine);
+        var tempFile = Path.Combine(Path.GetTempPath(), "mdadm.conf.new");
+        File.WriteAllText(tempFile, MdadmConf.BuildContent(existing, stdout));
+
+        if (!string.IsNullOrEmpty(confDir))
+        {
+            var mkdir = ShellHelper.RunRoot(ToolLocator.ResolveOrThrow("mkdir"), "-p", confDir);
+
+            if (mkdir.ExitCode != 0)
+            {
+                LogService.Error("[MDADM] No se pudo crear el directorio de mdadm.conf:");
+                LogService.Error(mkdir.Stderr ?? "stderr vacío");
+                return false;
+            }
+        }
 
         var copy = ShellHelper.RunRoot(ToolLocator.ResolveOrThrow("cp"), tempFile, confPath);
+
+        try
+        {
+            File.Delete(tempFile);
+        }
+        catch
+        {
+            // El temporal no es crítico.
+        }
 
         LogService.Info($"[MDADM] cp exit={copy.ExitCode}");
         LogService.Info("[MDADM] cp STDERR:");
@@ -2577,34 +2609,15 @@ public Task<bool> RemovePersistMountAsync(RaidArrayInfo array) =>
 
         foreach (var raw in detail.Split('\n'))
         {
-            var line = raw.Trim();
-            var lower = line.ToLowerInvariant();
+            // Dispositivos válidos: sd*, vd*, xvd*, hd*, nvme*, mmcblk*.
+            foreach (var devName in DeviceNames.FindDevicePaths(raw))
+            {
+                var devPath = "/dev/" + DeviceNames.BaseName(devName);
 
-            // Saltar líneas que no contienen información de disco
-            if (!lower.Contains("/dev/") &&
-                !Regex.IsMatch(lower, @"\bsd[a-z]\b") &&
-                !Regex.IsMatch(lower, @"nvme[0-9]+n[0-9]+"))
-                continue;
-
-            // Extraer el path del disco
-            // Ejemplos válidos:
-            // /dev/sda
-            // /dev/sdb1
-            // /dev/nvme0n1
-            // /dev/nvme0n1p1
-            var match = Regex.Match(
-                line,
-                @"(/dev/(sd[a-z][0-9]*|nvme[0-9]+n[0-9]+p?[0-9]*))"
-            );
-
-            if (!match.Success)
-                continue;
-
-            var devPath = match.Groups[1].Value;
-
-            // Evitar duplicados
-            if (!result.Contains(devPath))
-                result.Add(devPath);
+                // Evitar duplicados
+                if (!result.Contains(devPath))
+                    result.Add(devPath);
+            }
         }
 
         return result;

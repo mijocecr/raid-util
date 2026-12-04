@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using RAID_Util.Core;
+using RAID_Util.Helpers;
 using RAID_Util.Models;
 using RAID_Util.Services;
 
@@ -101,7 +102,7 @@ public partial class ConfigWindow : Window
             return _config.LogsPath;
         }
 
-        var path = input.Trim();
+        var path = PathUtil.ExpandHome(input);
         LogService.Debug($"[CONFIG] NormalizeLogsPath → raw input: '{path}'");
 
         if (!Path.IsPathRooted(path))

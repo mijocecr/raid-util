@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using RAID_Util.Helpers;
 using RAID_Util.Models;
 
 namespace RAID_Util.Services;
@@ -22,7 +23,7 @@ public static class LogService
             _currentLevel = cfg.LogLevel is >= 0 and <= 2 ? cfg.LogLevel : 1;
 
             // Ruta del archivo
-            var dir = cfg.LogsPath;
+            var dir = PathUtil.ExpandHome(cfg.LogsPath);
 
             if (string.IsNullOrWhiteSpace(dir))
             {

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using RAID_Util.Helpers;
 using RAID_Util.Models;
 
 namespace RAID_Util.Services;
@@ -93,7 +94,9 @@ public static class ConfigManager
     // ============================================================
     private static void NormalizeConfig(AppConfig cfg)
     {
-        // Ruta de logs
+        // Ruta de logs: expandir "~" antes de decidir si es relativa.
+        cfg.LogsPath = PathUtil.ExpandHome(cfg.LogsPath);
+
         if (string.IsNullOrWhiteSpace(cfg.LogsPath))
             cfg.LogsPath = Path.Combine(ConfigDir, "logs");
 
