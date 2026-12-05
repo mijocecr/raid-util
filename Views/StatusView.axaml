@@ -89,15 +89,87 @@
                         </DockPanel>
 
                         <DockPanel LastChildFill="False">
-                            <TextBlock Text="Rebuilds:"
+                            <TextBlock Text="Operations:"
                                        Width="150"
                                        Foreground="{DynamicResource BMWTextDimBrush}" />
                             <TextBlock x:Name="TxtRebuildSummary"
                                        Text="Loading..."
+                                       TextWrapping="Wrap"
                                        FontWeight="SemiBold" />
                         </DockPanel>
 
                     </StackPanel>
+
+                </StackPanel>
+            </Border>
+
+
+            <!-- ===================================================== -->
+            <!-- 🟩 OPERATIONS IN PROGRESS                             -->
+            <!-- ===================================================== -->
+            <Border Background="{DynamicResource BMWSurfaceElevatedBrush}"
+                    BorderBrush="{DynamicResource BMWBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="18"
+                    BoxShadow="0 2 6 0 #22000000">
+
+                <StackPanel Spacing="12">
+
+                    <TextBlock Text="Operations in Progress"
+                               FontSize="18"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource BMWTextBrush}" />
+
+                    <TextBlock x:Name="TxtNoOperations"
+                               Text="No operation in progress."
+                               FontSize="13"
+                               Foreground="{DynamicResource BMWTextDimBrush}"
+                               IsVisible="False" />
+
+                    <ItemsControl x:Name="ListOperations">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="models:ArrayOperationInfo">
+
+                                <Border Background="{DynamicResource BMWInputBrush}"
+                                        BorderBrush="{DynamicResource BMWBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="10"
+                                        Margin="0 6">
+
+                                    <StackPanel Spacing="6">
+
+                                        <DockPanel LastChildFill="False">
+                                            <TextBlock Text="{Binding Name}"
+                                                       FontSize="16"
+                                                       FontWeight="Bold" />
+
+                                            <TextBlock Text="{Binding Operation}"
+                                                       FontSize="14"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="#1C69D4"
+                                                       DockPanel.Dock="Right" />
+                                        </DockPanel>
+
+                                        <ProgressBar Minimum="0"
+                                                     Maximum="100"
+                                                     Value="{Binding Percent}"
+                                                     Height="10"
+                                                     Foreground="#1C69D4"
+                                                     IsIndeterminate="{Binding IsPending}" />
+
+                                        <TextBlock Text="{Binding ProgressText}"
+                                                   FontSize="13"
+                                                   Foreground="{DynamicResource BMWTextDimBrush}" />
+
+                                    </StackPanel>
+
+                                </Border>
+
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
 
                 </StackPanel>
             </Border>
@@ -181,6 +253,12 @@
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource BMWTextBrush}" />
 
+                    <TextBlock x:Name="TxtNoArraysAtRisk"
+                               Text="No arrays at risk. All arrays are healthy."
+                               FontSize="13"
+                               Foreground="{DynamicResource BMWTextDimBrush}"
+                               IsVisible="False" />
+
                     <ItemsControl x:Name="ListArraysAtRisk">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="models:ArrayRiskInfo">
@@ -235,6 +313,12 @@
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource BMWTextBrush}" />
 
+                    <TextBlock x:Name="TxtNoDiskAlerts"
+                               Text="No disk alerts."
+                               FontSize="13"
+                               Foreground="{DynamicResource BMWTextDimBrush}"
+                               IsVisible="False" />
+
                     <ItemsControl x:Name="ListDiskAlerts">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="models:DiskAlertInfo">
@@ -284,6 +368,12 @@
                                FontSize="18"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource BMWTextBrush}" />
+
+                    <TextBlock x:Name="TxtNoRecentEvents"
+                               Text="No recent events."
+                               FontSize="13"
+                               Foreground="{DynamicResource BMWTextDimBrush}"
+                               IsVisible="False" />
 
                     <ItemsControl x:Name="ListRecentEvents">
                         <ItemsControl.ItemTemplate>

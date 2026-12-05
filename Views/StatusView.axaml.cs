@@ -20,19 +20,6 @@ public partial class StatusView : UserControl
     private CancellationTokenSource? _autoRefreshCts;
     private int _refreshing;
 
-    private sealed record StatusSnapshot(
-        string RaidHealth,
-        string ArraysSummary,
-        string DisksSummary,
-        string RebuildSummary,
-        IList<ArrayRiskInfo> ArraysAtRisk,
-        IList<DiskAlertInfo> DiskAlerts,
-        IList<string> RecentEvents,
-        string Uptime,
-        int Cpu,
-        int Memory,
-        int DiskFree);
-
     public StatusView()
     {
         InitializeComponent();
@@ -61,7 +48,8 @@ public partial class StatusView : UserControl
                     // Toda comprobación visual debe hacerse en UI thread
                     bool isVisible = await Dispatcher.UIThread.InvokeAsync(() => this.IsVisible);
 
-                    if (isVisible && Credentials.AllowRaidCalls)
+                    // Status solo lee /proc y /sys: no necesita sudo.
+                    if (isVisible)
                         await RefreshStatusAsync();
                 }
                 catch (Exception ex)
@@ -89,12 +77,6 @@ public partial class StatusView : UserControl
     // ============================================================
     private async void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
     {
-        if (!Credentials.AllowRaidCalls)
-        {
-            DebugConsole.WriteLine("[STATUS] Sudo not ready → skipping initial load.");
-            return;
-        }
-
         await Task.Delay(150); // evitar carrera con MainWindow
         await LoadStatusAsync();
 
@@ -111,12 +93,6 @@ public partial class StatusView : UserControl
     // ============================================================
     public async Task RefreshStatusAsync()
     {
-        if (!Credentials.AllowRaidCalls)
-        {
-            DebugConsole.WriteLine("[STATUS] Refresh blocked → sudo not ready.");
-            return;
-        }
-
         // Evita solapar refrescos del timer con el botón manual: sin esto se
         // podían mezclar datos de dos lecturas distintas en la misma pantalla.
         if (Interlocked.CompareExchange(ref _refreshing, 1, 0) != 0)
@@ -137,9 +113,19 @@ public partial class StatusView : UserControl
         if (!BtnRefresh.IsEnabled)
             return;
 
+        var original = BtnRefresh.Content;
         BtnRefresh.IsEnabled = false;
-        await RefreshStatusAsync();
-        BtnRefresh.IsEnabled = true;
+        BtnRefresh.Content = "Refreshing...";
+
+        try
+        {
+            await RefreshStatusAsync();
+        }
+        finally
+        {
+            BtnRefresh.Content = original;
+            BtnRefresh.IsEnabled = true;
+        }
     }
 
     // ============================================================
@@ -151,33 +137,11 @@ public partial class StatusView : UserControl
 
         try
         {
-            // Toda la consulta (incluido el muestreo de CPU de 1 s) se hace
-            // fuera del hilo UI; antes bloqueaba la ventana cada 5 s.
-            var snapshot = await Task.Run(async () =>
-            {
-                var raidHealth = await _status.GetOverallRaidHealthAsync();
-                var arraysSummary = await _status.GetArraysSummaryAsync();
-                var disksSummary = await _status.GetDisksSummaryAsync();
-                var rebuildSummary = await _status.GetRebuildSummaryAsync();
-                var arraysAtRisk = await _status.GetArraysAtRiskAsync();
-                var diskAlerts = await _status.GetDiskAlertsAsync();
-                var recentEvents = await _status.GetRecentEventsAsync();
+            // Una sola lectura coherente de mdstat/sysfs (incluido el muestreo
+            // de CPU de 1 s), fuera del hilo UI.
+            var report = await _status.GetReportAsync();
 
-                return new StatusSnapshot(
-                    raidHealth,
-                    arraysSummary,
-                    disksSummary,
-                    rebuildSummary,
-                    arraysAtRisk,
-                    diskAlerts,
-                    recentEvents,
-                    _status.GetSessionUptime(),
-                    _status.GetCpuUsage(),
-                    _status.GetMemoryUsage(),
-                    _status.GetDiskFree());
-            });
-
-            await Dispatcher.UIThread.InvokeAsync(() => ApplySnapshot(snapshot));
+            await Dispatcher.UIThread.InvokeAsync(() => ApplyReport(report));
         }
         catch (Exception ex)
         {
@@ -194,23 +158,30 @@ public partial class StatusView : UserControl
         DebugConsole.WriteLine($"[STATUS] REFRESH END ({swTotal.ElapsedMilliseconds} ms)");
     }
 
-    private void ApplySnapshot(StatusSnapshot snapshot)
+    private void ApplyReport(StatusReport report)
     {
-        UpdateRaidHealthUI(snapshot.RaidHealth);
+        UpdateRaidHealthUI(report.RaidHealth);
 
-        TxtArraysSummary.Text = snapshot.ArraysSummary;
-        TxtDisksSummary.Text = snapshot.DisksSummary;
-        TxtRebuildSummary.Text = snapshot.RebuildSummary;
+        TxtArraysSummary.Text = report.ArraysSummary;
+        TxtDisksSummary.Text = report.DisksSummary;
+        TxtRebuildSummary.Text = report.OperationsSummary;
 
-        ListArraysAtRisk.ItemsSource = snapshot.ArraysAtRisk;
-        ListDiskAlerts.ItemsSource = snapshot.DiskAlerts;
-        ListRecentEvents.ItemsSource = snapshot.RecentEvents;
+        ListArraysAtRisk.ItemsSource = report.ArraysAtRisk;
+        ListDiskAlerts.ItemsSource = report.DiskAlerts;
+        ListOperations.ItemsSource = report.Operations;
+        ListRecentEvents.ItemsSource = report.RecentEvents;
 
-        TxtSystemUptime.Text = $"Uptime: {snapshot.Uptime}";
-        TxtSystemCpu.Text = $"CPU: {snapshot.Cpu}%";
-        TxtSystemRam.Text = $"RAM: {snapshot.Memory}%";
-        // DriveInfo("/") mide la raíz, no /home: evitar llamarlo "Disk Free".
-        TxtSystemDisk.Text = $"Root free: {snapshot.DiskFree} GB";
+        TxtNoArraysAtRisk.IsVisible = report.ArraysAtRisk.Count == 0;
+        TxtNoDiskAlerts.IsVisible = report.DiskAlerts.Count == 0;
+        TxtNoOperations.IsVisible = report.Operations.Count == 0;
+        TxtNoRecentEvents.IsVisible = report.RecentEvents.Count == 0;
+
+        // Las etiquetas de la izquierda ya dicen "Uptime:", "CPU Usage:", etc.
+        TxtSystemUptime.Text = report.Uptime;
+        TxtSystemCpu.Text = $"{report.Cpu}%";
+        TxtSystemRam.Text = $"{report.Memory}%";
+        // DriveInfo("/") mide la raíz, no /home.
+        TxtSystemDisk.Text = $"{report.DiskFree} GB free";
     }
 
     // ============================================================
@@ -236,6 +207,12 @@ public partial class StatusView : UserControl
                 RaidHealthCard.Background = this.FindResource("RaidCriticalBrush") as IBrush;
                 TxtOverallRaidHealth.Foreground = Brushes.IndianRed;
                 TxtOverallRaidHealth.Text = "Critical";
+                break;
+
+            case "No RAID Detected":
+                RaidHealthCard.Background = this.FindResource("RaidUnknownBrush") as IBrush;
+                TxtOverallRaidHealth.Foreground = Brushes.Gray;
+                TxtOverallRaidHealth.Text = "No RAID detected";
                 break;
 
             default:

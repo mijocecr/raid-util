@@ -107,6 +107,63 @@ public class MdstatParserTests
     }
 
     [Fact]
+    public void ReshapeProgressExposesOperationBlocksEtaAndSpeed()
+    {
+        const string mdstat = """
+            md0 : active raid5 vdc[1] vdd[2] vdb[0]
+                  10475520 blocks super 1.2 level 5, 512k chunk, algorithm 2 [3/3] [UUU]
+                  [==>..................]  reshape = 12.5% (1309440/10475520) finish=42.3min speed=34567K/sec
+            """;
+
+        var progress = MdstatParser.GetProgressInfo(mdstat, "md0");
+
+        Assert.NotNull(progress);
+        Assert.Equal("reshape", progress!.Operation);
+        Assert.Equal("Reshaping", progress.Label);
+        Assert.Equal(12.5, progress.Percent);
+        Assert.False(progress.IsPending);
+        Assert.Equal(1309440, progress.CompletedBlocks);
+        Assert.Equal(10475520, progress.TotalBlocks);
+        Assert.Equal(42.3, progress.FinishMinutes);
+        Assert.Equal(34567, progress.SpeedKbps);
+        Assert.Equal("42.3 min", progress.EtaText);
+        Assert.Equal("33.8 MB/s", progress.SpeedText);
+    }
+
+    [Fact]
+    public void PendingReshapeIsDetectedAsOperationWithoutPercent()
+    {
+        const string mdstat = """
+            md0 : active raid5 vdc[1] vdd[2] vdb[0]
+                  10475520 blocks super 1.2 level 5, 512k chunk, algorithm 2 [3/3] [UUU]
+                  [>....................]  reshape = DELAYED
+            """;
+
+        var progress = MdstatParser.GetProgressInfo(mdstat, "md0");
+
+        Assert.NotNull(progress);
+        Assert.Equal("reshape", progress!.Operation);
+        Assert.True(progress.IsPending);
+        Assert.Equal(0, progress.Percent);
+    }
+
+    [Fact]
+    public void ReshapeOfOneArrayDoesNotLeakIntoAnother()
+    {
+        const string mdstat = """
+            md0 : active raid5 vdc[1] vdd[2] vdb[0]
+                  10475520 blocks super 1.2 level 5, 512k chunk, algorithm 2 [3/3] [UUU]
+                  [==>..................]  reshape = 12.5% (1309440/10475520) finish=42.3min speed=34567K/sec
+
+            md1 : active raid1 sda1[0] sdb1[1]
+                  976630336 blocks super 1.2 [2/2] [UU]
+            """;
+
+        Assert.NotNull(MdstatParser.GetProgressInfo(mdstat, "md0"));
+        Assert.Null(MdstatParser.GetProgressInfo(mdstat, "md1"));
+    }
+
+    [Fact]
     public void ArrayNamesAreParsedFromHeadersOnly()
     {
         var names = MdstatParser.ParseArrays(TwoArrays);

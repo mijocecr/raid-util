@@ -150,34 +150,41 @@ namespace RAID_Util.Helpers
             var status = new StatusService();
             try
             {
-                Console.WriteLine($"RAID health: {await status.GetOverallRaidHealthAsync()}");
-                Console.WriteLine($"Arrays:      {await status.GetArraysSummaryAsync()}");
-                Console.WriteLine($"Disks:       {await status.GetDisksSummaryAsync()}");
-                Console.WriteLine($"Rebuild:     {await status.GetRebuildSummaryAsync()}");
-                Console.WriteLine($"Uptime:      {status.GetSessionUptime()}");
-                Console.WriteLine($"CPU:         {status.GetCpuUsage()}%");
-                Console.WriteLine($"RAM:         {status.GetMemoryUsage()}%");
-                Console.WriteLine($"Disk free:   {status.GetDiskFree()} GB");
+                // Una sola lectura coherente de mdstat/sysfs para todo el panel.
+                var report = await status.GetReportAsync();
 
-                var atRisk = await status.GetArraysAtRiskAsync();
-                Console.WriteLine("\nArrays at risk:");
-                if (atRisk.Count == 0)
+                Console.WriteLine($"RAID health: {report.RaidHealth}");
+                Console.WriteLine($"Arrays:      {report.ArraysSummary}");
+                Console.WriteLine($"Disks:       {report.DisksSummary}");
+                Console.WriteLine($"Operations:  {report.OperationsSummary}");
+                Console.WriteLine($"Uptime:      {report.Uptime}");
+                Console.WriteLine($"CPU:         {report.Cpu}%");
+                Console.WriteLine($"RAM:         {report.Memory}%");
+                Console.WriteLine($"Disk free:   {report.DiskFree} GB");
+
+                Console.WriteLine("\nOperations in progress:");
+                if (report.Operations.Count == 0)
                     Console.WriteLine("  None");
                 else
-                    foreach (var item in atRisk)
+                    foreach (var item in report.Operations)
+                        Console.WriteLine($"  {item.Name}: {item.Operation} — {item.ProgressText}");
+
+                Console.WriteLine("\nArrays at risk:");
+                if (report.ArraysAtRisk.Count == 0)
+                    Console.WriteLine("  None");
+                else
+                    foreach (var item in report.ArraysAtRisk)
                         Console.WriteLine($"  {item.Name}: {item.Status} — {item.Details}");
 
-                var alerts = await status.GetDiskAlertsAsync();
                 Console.WriteLine("\nDisk alerts:");
-                if (alerts.Count == 0)
+                if (report.DiskAlerts.Count == 0)
                     Console.WriteLine("  None");
                 else
-                    foreach (var item in alerts)
+                    foreach (var item in report.DiskAlerts)
                         Console.WriteLine($"  {item.Device}: {item.Alert}");
 
-                var events = await status.GetRecentEventsAsync();
                 Console.WriteLine("\nRecent events:");
-                foreach (var item in events)
+                foreach (var item in report.RecentEvents)
                     Console.WriteLine($"  {item}");
             }
             catch (Exception ex)
@@ -438,7 +445,7 @@ namespace RAID_Util.Helpers
         private static async Task StartResync(RaidArrayInfo array)
         {
             if (!array.SupportsRepair || array.State == RaidArrayState.Failed ||
-                array.IsResyncing || array.IsRecovering)
+                array.IsOperationActive)
             {
                 Console.WriteLine("This array cannot start a resync in its current state.");
                 return;
@@ -454,7 +461,7 @@ namespace RAID_Util.Helpers
 
         private static async Task CheckArray(RaidArrayInfo array)
         {
-            if (!array.SupportsCheck || !array.IsMounted || array.IsResyncing || array.IsRecovering)
+            if (!array.SupportsCheck || !array.IsMounted || array.IsOperationActive)
             {
                 Console.WriteLine("A consistency check requires a supported, mounted array that is not rebuilding.");
                 return;
@@ -470,7 +477,7 @@ namespace RAID_Util.Helpers
 
         private static async Task RepairArray(RaidArrayInfo array)
         {
-            if (!array.SupportsRepair || !array.IsDegraded || array.IsResyncing || array.IsRecovering ||
+            if (!array.SupportsRepair || !array.IsDegraded || array.IsOperationActive ||
                 !array.Disks.Any(d => d.RaidMembership == RaidMembership.Spare))
             {
                 Console.WriteLine(

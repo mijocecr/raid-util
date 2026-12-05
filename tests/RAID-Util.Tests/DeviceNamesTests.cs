@@ -55,6 +55,16 @@ public class DeviceNamesTests
     }
 
     [Fact]
+    public void FindsLoopAndDeviceMapperMembers()
+    {
+        const string line = "md1 : active raid5 loop3[3] loop2[2] dm-0[1] loop0[0]";
+
+        Assert.Equal(
+            new[] { "loop3", "loop2", "dm-0", "loop0" },
+            DeviceNames.FindDeviceNames(line));
+    }
+
+    [Fact]
     public void DoesNotTreatRaidLevelAsDevice()
     {
         const string line = "md0 : active raid5 vdc[1] vdd[2] vdb[0]";

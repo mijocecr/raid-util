@@ -16,7 +16,7 @@ namespace RAID_Util.Services;
 /// </summary>
 public static class ArrayOperationsService
 {
-    private static readonly TimeSpan ReshapeTimeout = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan ReshapeTimeout = TimeSpan.FromHours(24);
 
     public static bool CanExpand(RaidArrayInfo array)
     {
@@ -27,7 +27,7 @@ public static class ArrayOperationsService
         if (level is not ("RAID5" or "RAID6" or "RAID10"))
             return false;
 
-        if (array.IsResyncing || array.IsRecovering || array.IsChecking || array.IsRepairing)
+        if (array.IsOperationActive)
             return false;
 
         if (!array.IsActive && !array.IsClean)
@@ -81,6 +81,68 @@ public static class ArrayOperationsService
     public static Task<OperationResult> GrowAsync(
         RaidArrayInfo array, int deviceCount, CancellationToken cancellationToken = default) =>
         GrowCoreAsync(array, deviceCount, waitAndResize: true, cancellationToken);
+
+    /// <summary>
+    /// Lanza mdadm --grow y vuelve en cuanto arranca el reshape. La GUI usa
+    /// esta variante para no bloquearse durante horas; el progreso se sigue
+    /// desde /proc/mdstat.
+    /// </summary>
+    public static async Task<OperationResult> StartGrowAsync(
+        RaidArrayInfo array,
+        int deviceCount,
+        CancellationToken cancellationToken = default)
+    {
+        var validation = Validate(array);
+        if (validation is not null)
+            return OperationResult.Fail(validation);
+
+        if (deviceCount < 2)
+            return OperationResult.Fail("El número de dispositivos debe ser al menos 2.");
+
+        var result = await ShellHelper.RunRootAsync(
+            ToolLocator.ResolveOrThrow("mdadm"),
+            new[] { "--grow", array.Path, $"--raid-devices={deviceCount}" },
+            cancellationToken).ConfigureAwait(false);
+
+        if (!result.Success)
+            return OperationResult.Fail($"No se pudo iniciar el reshape: {result.Stderr.Trim()}");
+
+        return OperationResult.Ok(
+            $"The array {array.Name} is now reshaping to {deviceCount} devices.");
+    }
+
+    /// <summary>
+    /// Espera a que termine el reshape y redimensiona el filesystem. Se usa
+    /// desde el CLI y desde la GUI (en segundo plano) tras StartGrowAsync.
+    /// </summary>
+    public static async Task<OperationResult> CompleteGrowAsync(
+        RaidArrayInfo array,
+        CancellationToken cancellationToken = default,
+        string? prefix = null)
+    {
+        var message = prefix ?? $"The array {array.Name} finished reshaping.";
+
+        try
+        {
+            await WaitForReshapeAsync(array.Path, cancellationToken).ConfigureAwait(false);
+
+            var resize = await ResizeFileSystemAsync(array.Path, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(resize))
+                message += "\n" + resize;
+
+            return OperationResult.Ok(message);
+        }
+        catch (OperationCanceledException)
+        {
+            return OperationResult.Ok(
+                message + "\nEl reshape sigue en curso; el filesystem se redimensionará cuando termine.");
+        }
+        catch (Exception ex)
+        {
+            LogService.Warn($"[RESHAPE] No se pudo redimensionar el filesystem: {ex.Message}");
+            return OperationResult.Ok(message + $"\nNo se pudo redimensionar el filesystem: {ex.Message}");
+        }
+    }
 
     private static async Task<OperationResult> MdadmMemberAsync(
         RaidArrayInfo array,
@@ -159,17 +221,36 @@ public static class ArrayOperationsService
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(ReshapeTimeout);
 
+        // mdadm puede tardar unos segundos en publicar el reshape en mdstat.
+        // Sin esta espera, CompleteGrowAsync redimensionaría antes de tiempo.
+        var startDeadline = DateTime.UtcNow.AddSeconds(30);
+        var seenOperation = false;
+
         while (File.Exists("/proc/mdstat"))
         {
             var content = await File.ReadAllTextAsync("/proc/mdstat", timeout.Token).ConfigureAwait(false);
-            var isReshaping = content.Split('\n').Any(line =>
-                line.Contains(name, StringComparison.Ordinal) &&
-                line.Contains("reshape", StringComparison.OrdinalIgnoreCase));
+            var arrayLine = MdstatParser.GetArrayLine(content, name);
 
-            if (!isReshaping)
-                return;
+            // Se espera a que la línea de reshape desaparezca por completo, no
+            // solo a que baje de 100%: así no se redimensiona mientras el
+            // kernel aún está cerrando la operación.
+            var isReshaping = arrayLine.Contains("reshape", StringComparison.OrdinalIgnoreCase);
 
-            await Task.Delay(2000, timeout.Token).ConfigureAwait(false);
+            if (isReshaping)
+            {
+                seenOperation = true;
+                await Task.Delay(2000, timeout.Token).ConfigureAwait(false);
+                continue;
+            }
+
+            // Si aún no apareció ninguna operación, esperar a que arranque.
+            if (!seenOperation && DateTime.UtcNow < startDeadline)
+            {
+                await Task.Delay(1000, timeout.Token).ConfigureAwait(false);
+                continue;
+            }
+
+            return;
         }
     }
 

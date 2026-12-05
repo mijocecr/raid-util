@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -334,6 +335,19 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
         return arrays;
     }
 
+    // /proc/mdstat es la fuente del progreso real (reshape/resync/recovery...).
+    // Se lee una sola vez para no consultar el archivo por cada array.
+    var mdstat = "";
+    try
+    {
+        if (File.Exists("/proc/mdstat"))
+            mdstat = File.ReadAllText("/proc/mdstat");
+    }
+    catch (Exception ex)
+    {
+        LogService.Debug($"[RAID] No se pudo leer /proc/mdstat: {ex.Message}");
+    }
+
     var scanResult = await ShellHelper.RunRootAsync(mdadm, new[] { "--detail", "--scan" });
     var scan = (scanResult.Stdout + "\n" + scanResult.Stderr).Trim();
 
@@ -384,8 +398,9 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
             continue;
         }
 
-        var state = ParseArrayStateEnum(detail);
+        var state = ParseArrayStateEnum(detail, mdstat);
         var level = ParseLevel(detail);
+        var progress = MdstatParser.GetProgressInfo(mdstat, arrayName);
 
         if (state == RaidArrayState.Failed)
             continue;
@@ -404,8 +419,12 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
             AverageTemp = 0,
             DiskSummary = "0× Disk",
             Uptime = ParseUptime(detail),
-            RebuildProgress = ParseRebuildProgress(detail),
-            RebuildETA = ParseRebuildEta(detail)
+            Operation = progress?.Operation ?? "",
+            RebuildProgress = progress?.Percent ?? ParseRebuildProgress(detail),
+            RebuildETA = progress is not null ? progress.EtaText : ParseRebuildEta(detail),
+            RebuildSpeed = progress?.SpeedText ?? "N/A",
+            OperationCompletedBlocks = progress?.CompletedBlocks,
+            OperationTotalBlocks = progress?.TotalBlocks
         };
 
         // ============================================================
@@ -536,13 +555,25 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
             if (disks.Count == 0)
                 continue;
 
+            var progress = MdstatParser.GetProgressInfo(md, arrayName);
+            var state = progress is not null
+                ? progress.Operation switch
+                {
+                    "reshape" => RaidArrayState.Reshaping,
+                    "recovery" => RaidArrayState.Recovering,
+                    _ => RaidArrayState.Rebuilding
+                }
+                : MdstatParser.IsDegradedLine(MdstatParser.GetArrayLine(md, arrayName))
+                    ? RaidArrayState.Degraded
+                    : RaidArrayState.Clean;
+
             arrays.Add(new RaidArrayInfo
             {
                 Name = arrayName,
                 Path = $"/dev/{arrayName}",
                 Level = "Unknown",
-                State = RaidArrayState.Rebuilding,
-                StateIcon = GetStateIcon(RaidArrayState.Rebuilding),
+                State = state,
+                StateIcon = GetStateIcon(state),
                 Disks = disks,
                 MountPath = "",
                 IsMounted = false,
@@ -552,8 +583,12 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
                 AverageTemp = 0,
                 DiskSummary = $"{disks.Count}× Disk",
                 Uptime = "Unknown",
-                RebuildProgress = 0,
-                RebuildETA = "Unknown"
+                Operation = progress?.Operation ?? "",
+                RebuildProgress = progress?.Percent ?? 0,
+                RebuildETA = progress?.EtaText ?? "N/A",
+                RebuildSpeed = progress?.SpeedText ?? "N/A",
+                OperationCompletedBlocks = progress?.CompletedBlocks,
+                OperationTotalBlocks = progress?.TotalBlocks
             });
         }
     }
@@ -610,7 +645,7 @@ private string BuildSyntheticDetail(string arrayPath, List<string> devices)
     }
 
     
-private RaidArrayState ParseArrayStateEnum(string detail)
+private RaidArrayState ParseArrayStateEnum(string detail, string? mdstat = null)
 {
     if (string.IsNullOrWhiteSpace(detail))
         return RaidArrayState.Unknown;
@@ -618,50 +653,52 @@ private RaidArrayState ParseArrayStateEnum(string detail)
     var lower = detail.ToLowerInvariant();
 
     // ============================================================
-    // 1) Detectar nombre del array automáticamente
-    // ============================================================
-    string? mdName = null;
-
-    // Ejemplos de líneas:
-    // "md0 : active raid1 ..."
-    // "Array : /dev/md0"
-    foreach (var token in lower.Split(' ', '\n', '\r', '\t'))
-    {
-        if (token.StartsWith("md") && token.Length <= 5)
-        {
-            mdName = token.Trim();
-            break;
-        }
-    }
-
-    // ============================================================
-    // 2) Leer /proc/mdstat para detectar rebuild/resync/reshape
-    // ============================================================
-    try
-    {
-        var mdstat = File.ReadAllText("/proc/mdstat").ToLowerInvariant();
-
-        if (mdName != null && mdstat.Contains(mdName))
-        {
-            if (mdstat.Contains("resync") ||
-                mdstat.Contains("recovery") ||
-                mdstat.Contains("rebuild") ||
-                mdstat.Contains("reshape"))
-            {
-                return RaidArrayState.Rebuilding;
-            }
-        }
-    }
-    catch { }
-
-    // ============================================================
-    // 3) Estados críticos
+    // 1) Estados críticos
     // ============================================================
     if (lower.Contains("state : faulty") ||
         lower.Contains("state : failed") ||
         lower.Contains("state : inactive") ||
         lower.Contains("state : stopped"))
         return RaidArrayState.Failed;
+
+    // ============================================================
+    // 2) Read-only
+    // ============================================================
+    if (lower.Contains("read-only"))
+        return RaidArrayState.ReadOnly;
+
+    // ============================================================
+    // 3) Operación en curso, con ámbito del array (no de todo mdstat)
+    // ============================================================
+    var mdName = Regex.Match(detail, @"\b(md\d+)\b", RegexOptions.IgnoreCase).Groups[1].Value;
+
+    if (!string.IsNullOrWhiteSpace(mdName))
+    {
+        if (mdstat is null)
+        {
+            try
+            {
+                if (File.Exists("/proc/mdstat"))
+                    mdstat = File.ReadAllText("/proc/mdstat");
+            }
+            catch
+            {
+                mdstat = "";
+            }
+        }
+
+        var progress = MdstatParser.GetProgressInfo(mdstat ?? "", mdName);
+        if (progress is not null)
+        {
+            if (progress.Operation == "reshape")
+                return RaidArrayState.Reshaping;
+
+            if (progress.Operation == "recovery")
+                return RaidArrayState.Recovering;
+
+            return RaidArrayState.Rebuilding;
+        }
+    }
 
     // ============================================================
     // 4) Degraded
@@ -672,13 +709,7 @@ private RaidArrayState ParseArrayStateEnum(string detail)
         return RaidArrayState.Degraded;
 
     // ============================================================
-    // 5) Read-only
-    // ============================================================
-    if (lower.Contains("read-only"))
-        return RaidArrayState.ReadOnly;
-
-    // ============================================================
-    // 6) Clean / Active
+    // 5) Clean / Active
     // ============================================================
     if (lower.Contains("state : clean"))
         return RaidArrayState.Clean;
@@ -1111,14 +1142,26 @@ public async Task<bool> AutoAssemble()
         return "Unknown";
     }
 
-    private int ParseRebuildProgress(string detail)
+    private double ParseRebuildProgress(string detail)
     {
         if (string.IsNullOrWhiteSpace(detail))
             return 0;
 
-        var m = Regex.Match(detail, @"(\d+)%");
-        if (m.Success && int.TryParse(m.Groups[1].Value, out var p))
-            return Math.Clamp(p, 0, 100);
+        // mdadm --detail usa "Rebuild Status", "Reshape Status", etc. No se
+        // debe tomar cualquier porcentaje de la salida (por ejemplo el de una
+        // partición o el de un disco).
+        var m = Regex.Match(
+            detail,
+            @"(?:Rebuild|Reshape|Resync|Check|Repair|Recovery)\s+Status\s*:\s*(\d+(?:\.\d+)?)%",
+            RegexOptions.IgnoreCase);
+
+        if (!m.Success)
+            m = Regex.Match(detail, @"(\d+(?:\.\d+)?)%\s*complete", RegexOptions.IgnoreCase);
+
+        if (m.Success &&
+            double.TryParse(m.Groups[1].Value, NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var percent))
+            return Math.Clamp(percent, 0, 100);
 
         return 0;
     }
@@ -1306,6 +1349,7 @@ public async Task<bool> AutoAssemble()
             RaidArrayState.Clean      => "avares://RAID-Util/Assets/Icons/array-ok.png",
             RaidArrayState.Degraded   => "avares://RAID-Util/Assets/Icons/array-caution.png",
             RaidArrayState.Rebuilding => "avares://RAID-Util/Assets/Icons/array-caution.png",
+            RaidArrayState.Reshaping  => "avares://RAID-Util/Assets/Icons/array-caution.png",
             RaidArrayState.Recovering => "avares://RAID-Util/Assets/Icons/array-caution.png",
             RaidArrayState.Resync     => "avares://RAID-Util/Assets/Icons/array-caution.png",
             RaidArrayState.ReadOnly   => "avares://RAID-Util/Assets/Icons/array-readonly.png",
@@ -1963,10 +2007,10 @@ public bool KernelSupportsLinear()
         return false;
     }
 
-    // Si está en resync/recovery → NO permitir
-    if (arrayInfo.IsResyncing || arrayInfo.IsRecovering)
+    // Si está en resync/recovery/reshape → NO permitir
+    if (arrayInfo.IsOperationActive)
     {
-        LogService.Error("[CHECK] El array está en proceso de resync/recovery. No se puede ejecutar check.");
+        LogService.Error("[CHECK] El array tiene una operación en curso. No se puede ejecutar check.");
         return false;
     }
 
@@ -2133,10 +2177,10 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
             return (false, "Array is degraded. Stopping it may cause data loss.");
         }
 
-        if (array.IsResyncing || array.IsRecovering || array.IsChecking || array.IsRepairing)
+        if (array.IsOperationActive)
         {
-            LogService.Error("[STOP] Array is busy (resync/recovery/check/repair).");
-            return (false, "Array is busy (resync/recovery/check/repair). Try again later.");
+            LogService.Error("[STOP] Array is busy (reshape/resync/recovery/check/repair).");
+            return (false, "Array is busy with an operation. Try again later.");
         }
 
         if (!array.IsActive)

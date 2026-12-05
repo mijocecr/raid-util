@@ -22,12 +22,47 @@ public class DiskAlertInfo
     public string Alert { get; set; } = "";
 }
 
+public class ArrayOperationInfo
+{
+    public string Name { get; set; } = "";
+    public string Operation { get; set; } = "";
+    public double Percent { get; set; }
+    public bool IsPending { get; set; }
+    public string ProgressText { get; set; } = "";
+}
+
+/// <summary>
+/// Instantánea única de la vista Status. Todos los widgets se pintan con la
+/// misma lectura de /proc/mdstat y /sys, evitando contradicciones entre
+/// secciones cuando el estado cambia entre consultas.
+/// </summary>
+public sealed record StatusReport
+{
+    public string RaidHealth { get; init; } = "Unknown";
+    public string ArraysSummary { get; init; } = "Unknown";
+    public string DisksSummary { get; init; } = "Unknown";
+    public string OperationsSummary { get; init; } = "Unknown";
+    public IReadOnlyList<ArrayRiskInfo> ArraysAtRisk { get; init; } = Array.Empty<ArrayRiskInfo>();
+    public IReadOnlyList<DiskAlertInfo> DiskAlerts { get; init; } = Array.Empty<DiskAlertInfo>();
+    public IReadOnlyList<ArrayOperationInfo> Operations { get; init; } = Array.Empty<ArrayOperationInfo>();
+    public IReadOnlyList<string> RecentEvents { get; init; } = Array.Empty<string>();
+    public string Uptime { get; init; } = "Unknown";
+    public int Cpu { get; init; }
+    public int Memory { get; init; }
+    public int DiskFree { get; init; }
+}
+
 public class StatusService
 {
-    private sealed record ArrayDetail(bool Success, string Text);
+    private sealed class Probe
+    {
+        public bool MdstatReadable { get; init; }
+        public string Mdstat { get; init; } = "";
+        public List<RaidArrayAssessment> Arrays { get; init; } = new();
+    }
 
     // ============================================================
-    // LECTURA DE /proc/mdstat
+    // LECTURA DE /proc/mdstat + /sys
     // ============================================================
     private static bool TryReadMdstat(out string mdstat)
     {
@@ -50,256 +85,349 @@ public class StatusService
         }
     }
 
-    // ============================================================
-    // DETALLE DE UN ARRAY (solo si el comando tuvo éxito)
-    // ============================================================
-    private static async Task<ArrayDetail> GetDetailAsync(string array)
-    {
-        try
-        {
-            var result = await ShellHelper.RunRootAsync(
-                ToolLocator.ResolveOrThrow("mdadm"), new[] { "--detail", array }).ConfigureAwait(false);
-
-            if (!result.Success)
-            {
-                LogService.Debug(
-                    $"[STATUS] mdadm --detail {array} falló ({result.ExitCode}): {result.Stderr.Trim()}");
-                return new ArrayDetail(false, "");
-            }
-
-            var text = string.IsNullOrWhiteSpace(result.Stdout) ? result.Stderr : result.Stdout;
-            return new ArrayDetail(true, text);
-        }
-        catch (Exception ex)
-        {
-            LogService.Debug($"[STATUS] mdadm --detail {array} lanzó: {ex.Message}");
-            return new ArrayDetail(false, "");
-        }
-    }
-
-    private static int CountStateLines(string detail, string token)
-    {
-        var needle = token.ToLowerInvariant();
-        return detail.Split('\n').Count(line => line.ToLowerInvariant().Contains(needle));
-    }
-
-    // ============================================================
-    // RAID HEALTH
-    // ============================================================
-    public async Task<string> GetOverallRaidHealthAsync()
+    private static Probe ReadProbe()
     {
         if (!TryReadMdstat(out var mdstat))
-            return "Unknown";
+            return new Probe { MdstatReadable = false };
 
-        var arrays = MdstatParser.ParseArrays(mdstat);
-        if (arrays.Count == 0)
-            return "No RAID Detected";
+        var arrays = new List<RaidArrayAssessment>();
 
-        var failedDetails = false;
+        foreach (var name in MdstatParser.ParseArrays(mdstat))
+        {
+            // sysfs es opcional: si no está disponible, mdstat sigue siendo
+            // suficiente para el estado y el progreso.
+            var sysfs = SysfsRaid.Read(name);
+            arrays.Add(RaidHealthClassifier.Assess(name, mdstat, sysfs));
+        }
+
+        return new Probe
+        {
+            MdstatReadable = true,
+            Mdstat = mdstat,
+            Arrays = arrays
+        };
+    }
+
+    // ============================================================
+    // INFORME COMPLETO
+    // ============================================================
+    public StatusReport GetReport()
+    {
+        var report = BuildRaidReport(ReadProbe());
+
+        return report with
+        {
+            Uptime = GetSessionUptime(),
+            Cpu = GetCpuUsage(),
+            Memory = GetMemoryUsage(),
+            DiskFree = GetDiskFree()
+        };
+    }
+
+    public Task<StatusReport> GetReportAsync() => Task.Run(GetReport);
+
+    private static StatusReport BuildRaidReport(Probe probe)
+    {
+        if (!probe.MdstatReadable)
+        {
+            return new StatusReport
+            {
+                RaidHealth = "Unknown",
+                ArraysSummary = "Unknown",
+                DisksSummary = "Unknown",
+                OperationsSummary = "Unknown",
+                RecentEvents = new[]
+                {
+                    "RAID status unavailable (/proc/mdstat could not be read)."
+                }
+            };
+        }
+
+        if (probe.Arrays.Count == 0)
+        {
+            return new StatusReport
+            {
+                RaidHealth = "No RAID Detected",
+                ArraysSummary = "No RAID Detected",
+                DisksSummary = "No RAID Detected",
+                OperationsSummary = "No RAID Detected",
+                RecentEvents = new[] { "No RAID detected." }
+            };
+        }
+
+        var operations = BuildOperations(probe.Arrays);
+
+        return new StatusReport
+        {
+            RaidHealth = RaidStatusSummary.OverallHealth(probe.Arrays),
+            ArraysSummary = $"Total: {probe.Arrays.Count}",
+            DisksSummary = RaidStatusSummary.Disks(probe.Arrays),
+            OperationsSummary = FormatOperationsSummary(operations),
+            ArraysAtRisk = BuildArraysAtRisk(probe.Arrays),
+            DiskAlerts = BuildDiskAlerts(probe.Arrays),
+            Operations = operations,
+            RecentEvents = BuildRecentEvents(probe.Arrays)
+        };
+    }
+
+    // ============================================================
+    // MÉTODOS INDIVIDUALES (CLI y compatibilidad)
+    // ============================================================
+    public Task<string> GetOverallRaidHealthAsync() =>
+        Task.FromResult(BuildRaidReport(ReadProbe()).RaidHealth);
+
+    public Task<string> GetArraysSummaryAsync() =>
+        Task.FromResult(BuildRaidReport(ReadProbe()).ArraysSummary);
+
+    public Task<string> GetDisksSummaryAsync() =>
+        Task.FromResult(BuildRaidReport(ReadProbe()).DisksSummary);
+
+    public Task<string> GetOperationsSummaryAsync() =>
+        Task.FromResult(BuildRaidReport(ReadProbe()).OperationsSummary);
+
+    public Task<IList<ArrayOperationInfo>> GetOperationsAsync() =>
+        Task.FromResult<IList<ArrayOperationInfo>>(BuildOperations(ReadProbe().Arrays));
+
+    public Task<IList<ArrayRiskInfo>> GetArraysAtRiskAsync() =>
+        Task.FromResult<IList<ArrayRiskInfo>>(BuildArraysAtRisk(ReadProbe().Arrays));
+
+    public Task<IList<DiskAlertInfo>> GetDiskAlertsAsync() =>
+        Task.FromResult<IList<DiskAlertInfo>>(BuildDiskAlerts(ReadProbe().Arrays));
+
+    public Task<IList<string>> GetRecentEventsAsync() =>
+        Task.FromResult<IList<string>>(BuildRecentEvents(ReadProbe().Arrays));
+
+    // ============================================================
+    // OPERACIONES
+    // ============================================================
+    private static List<ArrayOperationInfo> BuildOperations(
+        IReadOnlyList<RaidArrayAssessment> arrays)
+    {
+        var list = new List<ArrayOperationInfo>();
 
         foreach (var array in arrays)
         {
-            // mdstat es la fuente autoritativa: un array degradado no depende
-            // de que mdadm --detail pueda ejecutarse con éxito.
-            if (MdstatParser.IsDegradedLine(MdstatParser.GetArrayLine(mdstat, array)))
-                return "Critical";
-
-            var detail = await GetDetailAsync(array).ConfigureAwait(false);
-            if (!detail.Success)
-            {
-                failedDetails = true;
+            var progress = array.Progress;
+            if (progress is null)
                 continue;
-            }
 
-            var text = detail.Text.ToLowerInvariant();
-            if (text.Contains("degraded") || text.Contains("faulty"))
-                return "Critical";
-
-            // Progreso real: solo la línea de este array en /proc/mdstat.
-            if (MdstatParser.IsOperationInProgress(mdstat, array))
-                return "Warning";
-        }
-
-        // Un fallo al consultar mdadm nunca se debe pintar como "Healthy".
-        return failedDetails ? "Unknown" : "Healthy";
-    }
-
-    // ============================================================
-    // RESÚMENES
-    // ============================================================
-    public Task<string> GetArraysSummaryAsync()
-    {
-        if (!TryReadMdstat(out var mdstat))
-            return Task.FromResult("Unknown");
-
-        var count = MdstatParser.ParseArrays(mdstat).Count;
-        return Task.FromResult(count == 0 ? "No RAID Detected" : $"Total: {count}");
-    }
-
-    public async Task<string> GetDisksSummaryAsync()
-    {
-        if (!TryReadMdstat(out var mdstat))
-            return "Unknown";
-
-        var arrays = MdstatParser.ParseArrays(mdstat);
-        if (arrays.Count == 0)
-            return "No RAID Detected";
-
-        int active = 0, failed = 0;
-        var unknown = false;
-
-        foreach (var array in arrays)
-        {
-            var detail = await GetDetailAsync(array).ConfigureAwait(false);
-            if (!detail.Success)
+            var parts = new List<string>
             {
-                unknown = true;
-                continue;
-            }
+                progress.IsPending ? "Waiting to start" : ProgressFormat.Percent(progress.Percent)
+            };
 
-            active += CountStateLines(detail.Text, "active sync");
-            failed += CountStateLines(detail.Text, "faulty");
+            if (progress.EtaText != "N/A")
+                parts.Add($"ETA {progress.EtaText}");
+
+            if (progress.SpeedText != "N/A")
+                parts.Add(progress.SpeedText);
+
+            var blocks = ProgressFormat.Blocks(progress.CompletedBlocks, progress.TotalBlocks);
+            if (!string.IsNullOrWhiteSpace(blocks))
+                parts.Add(blocks);
+
+            list.Add(new ArrayOperationInfo
+            {
+                Name = array.Name,
+                Operation = progress.Label,
+                Percent = progress.Percent,
+                IsPending = progress.IsPending,
+                ProgressText = string.Join(" • ", parts)
+            });
         }
 
-        return unknown
-            ? "Unknown"
-            : $"Total: {active + failed} | Active: {active} | Failed: {failed}";
+        return list;
     }
 
-    public Task<string> GetRebuildSummaryAsync()
+    private static string FormatOperationsSummary(IReadOnlyList<ArrayOperationInfo> operations)
     {
-        if (!TryReadMdstat(out var mdstat))
-            return Task.FromResult("Unknown");
+        if (operations.Count == 0)
+            return "No operation in progress";
 
-        var arrays = MdstatParser.ParseArrays(mdstat);
-        if (arrays.Count == 0)
-            return Task.FromResult("No RAID Detected");
-
-        foreach (var array in arrays)
-        {
-            var line = MdstatParser.GetProgressLine(mdstat, array);
-            if (line.Length > 0)
-                return Task.FromResult($"{array}: {line}");
-        }
-
-        return Task.FromResult("No rebuild in progress");
+        return string.Join("; ", operations.Select(operation =>
+            $"{operation.Name}: {operation.Operation} {operation.ProgressText}"));
     }
 
-    public async Task<IList<ArrayRiskInfo>> GetArraysAtRiskAsync()
+    // ============================================================
+    // ARRAYS EN RIESGO / ALERTAS / EVENTOS
+    // ============================================================
+    private static List<ArrayRiskInfo> BuildArraysAtRisk(
+        IReadOnlyList<RaidArrayAssessment> arrays)
     {
         var list = new List<ArrayRiskInfo>();
-        if (!TryReadMdstat(out var mdstat))
-            return list;
-
-        foreach (var array in MdstatParser.ParseArrays(mdstat))
-        {
-            var line = MdstatParser.GetArrayLine(mdstat, array);
-            var degraded = MdstatParser.IsDegradedLine(line);
-            var faulty = MdstatParser.HasFaultyMember(line);
-
-            if (!degraded || !faulty)
-            {
-                var detail = await GetDetailAsync(array).ConfigureAwait(false);
-                if (detail.Success)
-                {
-                    var text = detail.Text.ToLowerInvariant();
-                    degraded |= text.Contains("degraded");
-                    faulty |= text.Contains("faulty");
-                }
-            }
-
-            if (degraded)
-                list.Add(new ArrayRiskInfo
-                {
-                    Name = array, Status = "DEGRADED", Details = "Array is degraded"
-                });
-
-            if (faulty)
-                list.Add(new ArrayRiskInfo
-                {
-                    Name = array, Status = "FAILED DISK", Details = "One or more disks are faulty"
-                });
-        }
-
-        return list;
-    }
-
-    public async Task<IList<DiskAlertInfo>> GetDiskAlertsAsync()
-    {
-        var list = new List<DiskAlertInfo>();
-        if (!TryReadMdstat(out var mdstat))
-            return list;
-
-        foreach (var array in MdstatParser.ParseArrays(mdstat))
-        {
-            var faulty = MdstatParser.HasFaultyMember(MdstatParser.GetArrayLine(mdstat, array));
-
-            if (!faulty)
-            {
-                var detail = await GetDetailAsync(array).ConfigureAwait(false);
-                faulty = detail.Success && detail.Text.ToLowerInvariant().Contains("faulty");
-            }
-
-            if (faulty)
-                list.Add(new DiskAlertInfo
-                {
-                    Device = array, Alert = "Faulty disk detected"
-                });
-        }
-        // (El detalle se consulta solo si mdstat no lo marcó: evita alertas
-        // duplicadas cuando mdadm no está disponible.)
-
-        return list;
-    }
-
-    public Task<IList<string>> GetRecentEventsAsync()
-    {
-        var list = new List<string>();
-        if (!TryReadMdstat(out var mdstat))
-        {
-            list.Add("RAID status unavailable (/proc/mdstat could not be read).");
-            return Task.FromResult<IList<string>>(list);
-        }
-
-        var arrays = MdstatParser.ParseArrays(mdstat);
-        if (arrays.Count == 0)
-        {
-            list.Add("No RAID detected.");
-            return Task.FromResult<IList<string>>(list);
-        }
 
         foreach (var array in arrays)
         {
-            var line = MdstatParser.GetArrayLine(mdstat, array);
+            if (array.HasFaultyMember)
+            {
+                list.Add(new ArrayRiskInfo
+                {
+                    Name = array.Name,
+                    Status = "FAILED DISK",
+                    Details = "One or more disks are faulty"
+                });
+            }
 
-            if (MdstatParser.HasFaultyMember(line))
-                list.Add($"{array}: Faulty disk detected");
+            if (array.IsInactive)
+            {
+                list.Add(new ArrayRiskInfo
+                {
+                    Name = array.Name,
+                    Status = "INACTIVE",
+                    Details = "Array is not active"
+                });
+            }
 
-            if (MdstatParser.IsDegradedLine(line) && !MdstatParser.HasFaultyMember(line))
-                list.Add($"{array}: Array degraded");
+            if (array.IsDegraded)
+            {
+                list.Add(new ArrayRiskInfo
+                {
+                    Name = array.Name,
+                    Status = "DEGRADED",
+                    Details = "Array is missing a disk and is not rebuilding"
+                });
+            }
+            else if (array.IsRebuilding)
+            {
+                list.Add(new ArrayRiskInfo
+                {
+                    Name = array.Name,
+                    Status = "REBUILDING",
+                    Details = "Array is rebuilding; redundancy is reduced until it completes"
+                });
+            }
 
-            var progress = MdstatParser.GetProgressLine(mdstat, array);
-            if (progress.Length > 0)
-                list.Add($"{array}: Rebuild in progress ({MdstatParser.ParseProgressPercent(progress)}%)");
+            if (array.IsReadOnly)
+            {
+                list.Add(new ArrayRiskInfo
+                {
+                    Name = array.Name,
+                    Status = "READ-ONLY",
+                    Details = "Array is read-only"
+                });
+            }
         }
 
-        return Task.FromResult<IList<string>>(list);
+        return list;
+    }
+
+    private static List<DiskAlertInfo> BuildDiskAlerts(
+        IReadOnlyList<RaidArrayAssessment> arrays)
+    {
+        var list = new List<DiskAlertInfo>();
+
+        foreach (var array in arrays)
+        {
+            if (!array.HasFaultyMember)
+                continue;
+
+            if (array.FaultyDevices.Count == 0)
+            {
+                list.Add(new DiskAlertInfo
+                {
+                    Device = array.Name,
+                    Alert = "Faulty disk detected"
+                });
+                continue;
+            }
+
+            foreach (var device in array.FaultyDevices)
+            {
+                list.Add(new DiskAlertInfo
+                {
+                    Device = device,
+                    Alert = $"Faulty disk in {array.Name}"
+                });
+            }
+        }
+
+        return list;
+    }
+
+    private static List<string> BuildRecentEvents(
+        IReadOnlyList<RaidArrayAssessment> arrays)
+    {
+        var list = new List<string>();
+
+        foreach (var array in arrays)
+        {
+            if (array.HasFaultyMember)
+            {
+                var devices = array.FaultyDevices.Count == 0
+                    ? ""
+                    : $" ({string.Join(", ", array.FaultyDevices)})";
+                list.Add($"{array.Name}: Faulty disk detected{devices}");
+            }
+
+            if (array.IsInactive)
+                list.Add($"{array.Name}: Array is not active");
+
+            if (array.IsDegraded)
+                list.Add($"{array.Name}: Array degraded");
+
+            if (array.IsReadOnly)
+                list.Add($"{array.Name}: Array is read-only");
+
+            var progress = array.Progress;
+            if (progress is null)
+                continue;
+
+            var detail = progress.IsPending
+                ? "pending"
+                : ProgressFormat.Percent(progress.Percent);
+
+            if (progress.EtaText != "N/A")
+                detail += $", ETA {progress.EtaText}";
+
+            list.Add($"{array.Name}: {progress.Label} ({detail})");
+        }
+
+        return list;
     }
 
     // ============================================================
-    // INFORMACIÓN DEL SISTEMA
+    // INFORMACIÓN DEL SISTEMA (sin privilegios)
     // ============================================================
     public string GetSessionUptime()
     {
         try
         {
-            var result = ShellHelper.Run(ToolLocator.ResolveOrThrow("uptime"), "-p");
-            return string.IsNullOrWhiteSpace(result.Stdout) ? "Unknown" : result.Stdout.Trim();
+            var text = File.ReadAllText("/proc/uptime").Trim();
+            var first = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+
+            if (!double.TryParse(first, NumberStyles.Float, CultureInfo.InvariantCulture,
+                    out var seconds) || seconds < 0)
+            {
+                return "Unknown";
+            }
+
+            return FormatUptime(TimeSpan.FromSeconds(seconds));
         }
         catch
         {
             return "Unknown";
         }
+    }
+
+    private static string FormatUptime(TimeSpan uptime)
+    {
+        var days = (int)uptime.TotalDays;
+        var hours = uptime.Hours;
+        var minutes = uptime.Minutes;
+
+        if (days > 0)
+        {
+            return $"up {days} day{(days == 1 ? "" : "s")}, " +
+                   $"{hours} hour{(hours == 1 ? "" : "s")}, {minutes} min";
+        }
+
+        if (hours > 0)
+            return $"up {hours} hour{(hours == 1 ? "" : "s")}, {minutes} min";
+
+        if (minutes > 0)
+            return $"up {minutes} minute{(minutes == 1 ? "" : "s")}";
+
+        return "up < 1 minute";
     }
 
     private static (long Idle, long Total)? ReadCpu()

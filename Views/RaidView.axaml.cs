@@ -194,6 +194,8 @@ public partial class RaidView : UserControl
         }
 
         ListArrays.Children.Clear();
+        _progressBars.Clear();
+        _progressLabels.Clear();
 
         foreach (var array in _arrays)
         {
@@ -240,18 +242,64 @@ public partial class RaidView : UserControl
 
     private string GetOperationLabel(RaidArrayInfo array)
     {
-        if (array.IsResyncing || array.State == RaidArrayState.Resync)
-            return "Resyncing";
-        if (array.IsRecovering)
-            return "Recovering";
-        if (array.IsChecking)
-            return "Checking";
-        if (array.IsRepairing)
-            return "Repairing";
-        if (array.RebuildProgress > 0 && array.RebuildProgress <= 100)
-            return "Rebuilding";
+        if (!string.IsNullOrWhiteSpace(array.OperationLabel))
+            return array.OperationLabel;
+
+        if (array.RebuildProgress > 0 && array.RebuildProgress < 100)
+            return "Syncing";
 
         return "";
+    }
+
+    /// <summary>
+    /// Color del progreso según la operación. El reshape usa azul para
+    /// distinguirlo de un resync/rebuild normal, y recovery usa ámbar porque
+    /// suele implicar un disco que falló.
+    /// </summary>
+    private Color GetOperationColor(RaidArrayInfo array)
+    {
+        var isDark = Application.Current!.ActualThemeVariant == ThemeVariant.Dark;
+        var operation = array.Operation?.ToLowerInvariant() ?? "";
+
+        if (operation == "reshape" || array.State == RaidArrayState.Reshaping)
+            return isDark ? Color.Parse("#53B1FD") : Color.Parse("#1570EF");
+
+        if (operation == "recovery" || array.State == RaidArrayState.Recovering)
+            return isDark ? Color.Parse("#F2C94C") : Color.Parse("#D9B03F");
+
+        if (operation is "check" or "verify")
+            return isDark ? Color.Parse("#2ED3B7") : Color.Parse("#0E9384");
+
+        if (operation == "repair")
+            return isDark ? Color.Parse("#F79009") : Color.Parse("#DC6803");
+
+        return isDark ? Color.Parse("#1C69D4") : Color.Parse("#0A4FB3");
+    }
+
+    /// <summary>
+    /// Texto único del progreso, compartido por la construcción y la
+    /// actualización de la tarjeta para que nunca diverjan.
+    /// </summary>
+    private static string BuildProgressText(RaidArrayInfo array)
+    {
+        var label = array.OperationLabel;
+        if (string.IsNullOrWhiteSpace(label))
+            label = "Syncing";
+
+        if (array.RebuildProgress <= 0)
+            return $"{label}: starting...";
+
+        var text = $"{label}: {ProgressFormat.Percent(array.RebuildProgress)}";
+
+        if (!string.IsNullOrWhiteSpace(array.RebuildETA) &&
+            !array.RebuildETA.Equals("N/A", StringComparison.OrdinalIgnoreCase))
+            text += $" • ETA {array.RebuildETA}";
+
+        if (!string.IsNullOrWhiteSpace(array.RebuildSpeed) &&
+            !array.RebuildSpeed.Equals("N/A", StringComparison.OrdinalIgnoreCase))
+            text += $" • {array.RebuildSpeed}";
+
+        return text;
     }
     
     private Border BuildArrayCard(RaidArrayInfo array)
@@ -264,7 +312,6 @@ public partial class RaidView : UserControl
     var safeTotalSize = array.TotalSize ?? "Unknown";
     var safePath = array.Path ?? "/dev/unknown";
     var safeParity = array.ParitySize ?? "N/A";
-    var safeETA = array.RebuildETA ?? "N/A";
     var safeDisks = array.Disks ?? new List<RaidDiskInfo>();
 
     var activeCount = safeDisks.Count(d => d.RaidMembership == RaidMembership.Active);
@@ -299,42 +346,51 @@ public partial class RaidView : UserControl
     info.Children.Add(new TextBlock { Text = $"Persist Mount: {(array.PersistMount ? "YES" : "NO")}  Parity: {safeParity}", FontSize = 14, Foreground = dimBrush });
 
     // ============================================================
-    //  PROGRESS BAR
+    //  PROGRESS BAR (resync, recovery, reshape, check, repair...)
     // ============================================================
     var opLabel = GetOperationLabel(array);
+    var hasOperation = array.IsOperationActive ||
+                       (array.RebuildProgress > 0 && array.RebuildProgress < 100);
 
-    if (array.RebuildProgress > 0 && array.RebuildProgress <= 100)
+    if (hasOperation)
     {
+        var opColor = GetOperationColor(array);
+
         var opText = new TextBlock
         {
-            Text = $"{opLabel}: {array.RebuildProgress:0.0}%" +
-                   (safeETA != "N/A" ? $" (ETA {safeETA})" : ""),
+            Text = BuildProgressText(array),
             FontSize = 14,
-            Foreground = dimBrush,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = new SolidColorBrush(opColor),
             Margin = new Thickness(0, 8, 0, 0)
         };
 
         var barContainer = new Border
         {
-            Background = Brushes.Gray,
-            Height = 10,
-            CornerRadius = new CornerRadius(3),
-            Margin = new Thickness(0, 2, 0, 0)
+            Background = new SolidColorBrush(opColor, 0.18),
+            Height = 12,
+            CornerRadius = new CornerRadius(6),
+            Margin = new Thickness(0, 2, 0, 0),
+            ClipToBounds = true
         };
 
         var barFill = new Border
         {
-            Background = Brushes.LimeGreen,
+            Background = new SolidColorBrush(opColor),
             HorizontalAlignment = HorizontalAlignment.Left,
-            Height = 10,
-            CornerRadius = new CornerRadius(3)
+            Height = 12,
+            CornerRadius = new CornerRadius(6),
+            IsVisible = array.RebuildProgress > 0
         };
 
-        barContainer.AttachedToVisualTree += (_, _) =>
+        void RefreshBarWidth()
         {
             var pct = Math.Clamp(array.RebuildProgress, 0, 100) / 100.0;
-            barFill.Width = barContainer.Bounds.Width * pct;
-        };
+            barFill.Width = Math.Max(0, barContainer.Bounds.Width * pct);
+        }
+
+        barContainer.AttachedToVisualTree += (_, _) => RefreshBarWidth();
+        barContainer.SizeChanged += (_, _) => RefreshBarWidth();
 
         barContainer.Child = barFill;
 
@@ -344,7 +400,7 @@ public partial class RaidView : UserControl
         _progressBars[safeName] = barFill;
         _progressLabels[safeName] = opText;
     }
-    else
+    else if (!string.IsNullOrWhiteSpace(opLabel))
     {
         info.Children.Add(new TextBlock
         {
@@ -590,9 +646,58 @@ public partial class RaidView : UserControl
         StopProgressAutoRefresh();
 
         _progressCts = new CancellationTokenSource();
+        var token = _progressCts.Token;
 
         // Suscribirnos al evento global del estado RAID
         RaidStateService.Instance.StateChanged += OnRaidStateChanged;
+
+        // Sondeo propio: RaidStateService.RefreshAsync no se invoca en ningún
+        // otro sitio, así que sin este bucle las barras de reshape/resync
+        // nunca avanzaban. Solo se consulta mdadm cuando /proc/mdstat indica
+        // que hay una operación activa, más una lectura final para confirmar
+        // que terminó.
+        Task.Run(async () =>
+        {
+            var hadOperation = false;
+
+            while (!token.IsCancellationRequested)
+            {
+                var hasOperation = false;
+
+                try
+                {
+                    hasOperation = RaidStateService.HasActiveOperations();
+
+                    if (Credentials.AllowRaidCalls && (hasOperation || hadOperation))
+                        await RaidStateService.Instance.RefreshAsync(includeDisks: false)
+                            .ConfigureAwait(false);
+
+                    hadOperation = hasOperation;
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    LogService.Debug($"[RAIDVIEW] Progress poll failed: {ex.Message}");
+                }
+
+                try
+                {
+                    var delay = hasOperation
+                        ? TimeSpan.FromSeconds(2)
+                        : TimeSpan.FromSeconds(5);
+
+                    await Task.Delay(delay, token).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Cancelación o CTS ya liberado al cerrar la vista.
+                    return;
+                }
+            }
+        }, token);
     }
 
     private void StopProgressAutoRefresh()
@@ -609,160 +714,132 @@ public partial class RaidView : UserControl
 
     
 
-    private bool IsArrayInOperation(RaidArrayInfo array)
-    {
-        return array.IsChecking
-               || array.IsRepairing
-               || array.IsResyncing
-               || array.IsRecovering
-               || array.State is RaidArrayState.Resync or RaidArrayState.Rebuilding;
-    }
+    private static bool IsArrayInOperation(RaidArrayInfo array) =>
+        array.IsOperationActive ||
+        (array.RebuildProgress > 0 && array.RebuildProgress < 100);
 
-    
-    
-    private void OnRaidStateChanged()
+    private async void OnRaidStateChanged()
     {
         // Si la vista no está adjunta al árbol visual → no actualizar
         if (VisualRoot == null)
             return;
 
         var stateService = RaidStateService.Instance;
+        var finished = false;
 
-        foreach (var updated in stateService.Arrays)
+        // RaidStateService notifica desde un hilo de fondo: todos los cambios
+        // de estado y de UI se hacen en el hilo de interfaz.
+        await Dispatcher.UIThread.InvokeAsync(() =>
         {
-            var local = _arrays.FirstOrDefault(a =>
-                a.Name.Equals(updated.Name, StringComparison.OrdinalIgnoreCase));
-
-            if (local == null)
-                continue;
-
-            // Solo refrescar si está en operación
-            if (!IsArrayInOperation(updated))
-                continue;
-
-            // Actualizar SOLO lo necesario para la barra
-            local.RebuildProgress = updated.RebuildProgress;
-            local.RebuildETA      = updated.RebuildETA;
-            local.State           = updated.State;
-
-            // Actualizar UI (solo barra + texto)
-            Dispatcher.UIThread.Post(() =>
+            foreach (var updated in stateService.Arrays)
             {
+                var local = _arrays.FirstOrDefault(a =>
+                    a.Name.Equals(updated.Name, StringComparison.OrdinalIgnoreCase));
+
+                if (local == null)
+                    continue;
+
+                var wasActive = IsArrayInOperation(local);
+
+                local.RebuildProgress = updated.RebuildProgress;
+                local.RebuildETA = updated.RebuildETA;
+                local.RebuildSpeed = updated.RebuildSpeed;
+                local.Operation = updated.Operation;
+                local.OperationCompletedBlocks = updated.OperationCompletedBlocks;
+                local.OperationTotalBlocks = updated.OperationTotalBlocks;
+                local.State = updated.State;
+
                 UpdateArrayCardProgress(local);
+
+                if (wasActive && !IsArrayInOperation(local))
+                    finished = true;
+            }
+        });
+
+        // Al terminar la operación hay que releer el array: el estado, el
+        // tamaño y los discos pueden haber cambiado (p. ej. fin de reshape).
+        if (finished)
+            await RefreshArraysQuietAsync();
+    }
+
+    /// <summary>
+    /// Recarga los arrays sin mostrar el diálogo de carga. Se usa cuando una
+    /// operación termina en segundo plano para no interrumpir al usuario.
+    /// </summary>
+    private async Task RefreshArraysQuietAsync()
+    {
+        try
+        {
+            var arrays = await Task.Run(() => RaidService.Instance.GetArraysAsync());
+            if (arrays is null)
+                return;
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                // Evitar vaciar la vista si la lectura falló de forma transitoria.
+                if (arrays.Count == 0 && _arrays.Count > 0)
+                    return;
+
+                foreach (var arr in arrays)
+                    arr.PersistMount = RaidService.Instance.IsPersisted(arr);
+
+                SetArrays(arrays);
+                BuildUI();
             });
+        }
+        catch (Exception ex)
+        {
+            LogService.Debug($"[RAIDVIEW] Quiet refresh failed: {ex.Message}");
         }
     }
 
 
-    
-
     private void UpdateArrayCardProgress(RaidArrayInfo array)
     {
-        foreach (var child in ListArrays.Children)
-        {
-            if (child is not Border glowBorder)
-                continue;
-            if (glowBorder.Child is not Border cardBorder)
-                continue;
-            if (cardBorder.Child is not Grid overlay)
-                continue;
-
-            var grid = overlay.Children.OfType<Grid>().FirstOrDefault();
-            if (grid == null)
-                continue;
-
-            var infoPanel = grid.Children.OfType<StackPanel>().FirstOrDefault();
-            if (infoPanel == null)
-                continue;
-
-            var nameBlock = infoPanel.Children.OfType<TextBlock>().FirstOrDefault();
-            if (nameBlock == null)
-                continue;
-
-            if (nameBlock.Text is null || !nameBlock.Text.StartsWith(array.Name, StringComparison.Ordinal))
-                continue;
-
-            var progressText = infoPanel.Children
-                .OfType<TextBlock>()
-                .FirstOrDefault(t =>
-                    t.Text?.Contains("%", StringComparison.Ordinal) == true ||
-                    t.Text?.Contains("Resyncing", StringComparison.Ordinal) == true ||
-                    t.Text?.Contains("Rebuilding", StringComparison.Ordinal) == true ||
-                    t.Text?.Contains("Checking", StringComparison.Ordinal) == true ||
-                    t.Text?.Contains("Repairing", StringComparison.Ordinal) == true ||
-                    t.Text?.Contains("Recovering", StringComparison.Ordinal) == true);
-
-            var barContainer = infoPanel.Children
-                .OfType<Border>()
-                .FirstOrDefault(b => b.Height == 10);
-
-            var op = GetOperationLabel(array);
-
-            // ⭐ FIX: si la operación terminó → ocultar barra
-            if (array.RebuildProgress >= 100 || string.IsNullOrWhiteSpace(op))
-            {
-                if (progressText != null)
-                    progressText.Text = "";
-
-                if (barContainer != null)
-                    barContainer.IsVisible = false;
-
-                return;
-            }
-
-            // Crear texto si no existe
-            if (progressText == null)
-            {
-                progressText = new TextBlock
-                {
-                    FontSize = 14,
-                    Foreground = (IBrush)Application.Current!.FindResource("BMWTextDimBrush")!,
-                    Margin = new Thickness(0, 8, 0, 0)
-                };
-                infoPanel.Children.Add(progressText);
-            }
-
-            // Crear barra si no existe
-            if (barContainer == null)
-            {
-                barContainer = new Border
-                {
-                    Background = Brushes.Gray,
-                    Height = 10,
-                    CornerRadius = new CornerRadius(3),
-                    Margin = new Thickness(0, 2, 0, 0)
-                };
-
-                var barFillNew = new Border
-                {
-                    Background = Brushes.LimeGreen,
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    Width = 0,
-                    Height = 10,
-                    CornerRadius = new CornerRadius(3)
-                };
-
-                barContainer.Child = barFillNew;
-                infoPanel.Children.Add(barContainer);
-            }
-
-            // Actualizar texto
-            progressText.Text =
-                $"{op}: {array.RebuildProgress}%" +
-                (array.RebuildETA != "N/A"
-                    ? $" (ETA {array.RebuildETA})"
-                    : " (ETA N/A)");
-
-            // Actualizar barra
-            var barFill = barContainer.Child as Border;
-            if (barFill != null)
-            {
-                var pct = Math.Clamp(array.RebuildProgress, 0, 100) / 100.0;
-                barFill.Width = barContainer.Bounds.Width * pct;
-            }
-
-            barContainer.IsVisible = true;
+        if (array is null || ListArrays is null)
             return;
+
+        var key = array.Name;
+        var active = array.IsOperationActive ||
+                     (array.RebuildProgress > 0 && array.RebuildProgress < 100);
+
+        if (!active)
+        {
+            if (_progressLabels.Remove(key, out var oldLabel))
+                oldLabel.Text = "";
+
+            if (_progressBars.Remove(key, out var oldFill) &&
+                oldFill.Parent is Border oldBar)
+                oldBar.IsVisible = false;
+
+            return;
+        }
+
+        // La operación empezó después de dibujar la tarjeta: hay que crearla
+        // de nuevo para que existan la barra y el texto de progreso.
+        if (!_progressLabels.TryGetValue(key, out var progressText) ||
+            !_progressBars.TryGetValue(key, out var barFill))
+        {
+            BuildUI();
+            return;
+        }
+
+        var color = GetOperationColor(array);
+        var barContainer = barFill.Parent as Border;
+
+        progressText.Text = BuildProgressText(array);
+        progressText.Foreground = new SolidColorBrush(color);
+
+        barFill.Background = new SolidColorBrush(color);
+        barFill.IsVisible = array.RebuildProgress > 0;
+
+        var pct = Math.Clamp(array.RebuildProgress, 0, 100) / 100.0;
+        barFill.Width = Math.Max(0, (barContainer?.Bounds.Width ?? 0) * pct);
+
+        if (barContainer != null)
+        {
+            barContainer.Background = new SolidColorBrush(color, 0.18);
+            barContainer.IsVisible = true;
         }
     }
 
@@ -2119,9 +2196,9 @@ public partial class RaidView : UserControl
                     return;
                 }
 
-                if (array.State == RaidArrayState.Resync || array.IsRecovering)
+                if (array.IsOperationActive)
                 {
-                    await ShowConfirm("Info", "This array is already rebuilding.");
+                    await ShowConfirm("Info", "This array is already running an operation.");
                     return;
                 }
 
@@ -2161,9 +2238,9 @@ public partial class RaidView : UserControl
                     return;
                 }
 
-                if (array.State == RaidArrayState.Resync || array.IsRecovering)
+                if (array.IsOperationActive)
                 {
-                    await ShowConfirm("Error", "Cannot check while rebuilding.");
+                    await ShowConfirm("Error", "Cannot check while another operation is in progress.");
                     return;
                 }
 
@@ -2195,9 +2272,9 @@ public partial class RaidView : UserControl
                     return;
                 }
 
-                if (array.State == RaidArrayState.Resync || array.IsRecovering)
+                if (array.IsOperationActive)
                 {
-                    await ShowConfirm("Error", "Cannot repair while rebuilding.");
+                    await ShowConfirm("Error", "Cannot repair while another operation is in progress.");
                     return;
                 }
 
@@ -2271,21 +2348,42 @@ public partial class RaidView : UserControl
                 if (!confirm)
                     return;
 
-                array.State = RaidArrayState.Rebuilding;
+                array.State = RaidArrayState.Reshaping;
+                array.Operation = "reshape";
                 array.RebuildProgress = 0;
-                array.RebuildETA = "N/A";
+                array.RebuildETA = "Starting...";
+                array.RebuildSpeed = "N/A";
                 UpdateArrayCardProgress(array);
 
                 var owner = this.GetVisualRoot() as Window;
                 OperationResult op;
 
-                using (LoadingService.Show("Expanding RAID array...", owner))
+                using (LoadingService.Show("Starting RAID reshape...", owner))
                 {
-                    op = await Task.Run(() => ArrayOperationsService.GrowAsync(array, newCount));
+                    op = await ArrayOperationsService.StartGrowAsync(array, newCount);
                 }
 
-                await ShowInfo(op.Success ? "Reshape started" : "Reshape failed", op.Message);
+                if (!op.Success)
+                {
+                    await ShowInfo("Reshape failed", op.Message);
+                    await LoadRaidAsync();
+                    break;
+                }
+
+                NotificadorLinux.Enviar($"Reshape started on {array.Name}", 6000, "info");
                 await LoadRaidAsync();
+
+                // El reshape puede tardar horas: no bloquear la UI. Al terminar
+                // se redimensiona el filesystem y se refresca la vista.
+                _ = Task.Run(async () =>
+                {
+                    var completed = await ArrayOperationsService.CompleteGrowAsync(array);
+                    await Dispatcher.UIThread.InvokeAsync(async () =>
+                    {
+                        NotificadorLinux.Enviar(completed.Message, 8000, "info");
+                        await RefreshArraysQuietAsync();
+                    });
+                });
                 break;
 
             default:
@@ -2398,12 +2496,12 @@ public partial class RaidView : UserControl
                 !d.IsSystemDisk)
             .ToList();
 
-        if (array.IsResyncing || array.IsRecovering || array.RebuildProgress > 0)
+        if (array.IsOperationActive)
         {
             await ShowConfirm(
-                "Array is rebuilding",
-                "You cannot add disks while the array is rebuilding.\n\n" +
-                "Wait until the rebuild completes.");
+                "Array is busy",
+                "You cannot add disks while the array is reshaping or rebuilding.\n\n" +
+                "Wait until the operation completes.");
             return;
         }
 

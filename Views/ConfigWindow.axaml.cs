@@ -47,7 +47,6 @@ public partial class ConfigWindow : Window
     {
         BrowseLogsButton.Click += OnBrowseLogs;
         SaveSettingsButton.Click += OnSaveSettingsAsync;
-        CloseButton.Click += (_, _) => Close();
     }
 
     // ============================================================

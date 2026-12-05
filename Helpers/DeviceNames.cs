@@ -9,11 +9,13 @@ namespace RAID_Util.Helpers;
 /// Nombres de dispositivos de bloque Linux. Antes solo se reconocían sd* y
 /// nvme*; los discos virtio (vd*) de las máquinas virtuales y otros nombres
 /// habituales (xvd*, hd*, mmcblk*) quedaban fuera del parseo de mdadm/mdstat.
+/// También se reconocen dispositivos loop y device-mapper, habituales en
+/// arrays de pruebas o contenedores, para no ocultar arrays existentes.
 /// </summary>
 public static class DeviceNames
 {
     private const string PhysicalDevice =
-        @"(?:xvd|vd|sd|hd)[a-z]+\d*|nvme\d+n\d+(?:p\d+)?|mmcblk\d+(?:p\d+)?";
+        @"(?:xvd|vd|sd|hd)[a-z]+\d*|nvme\d+n\d+(?:p\d+)?|mmcblk\d+(?:p\d+)?|loop\d+|dm-\d+";
 
     private static readonly Regex DevPathPattern = new(
         @"/dev/(?<dev>" + PhysicalDevice + @")",

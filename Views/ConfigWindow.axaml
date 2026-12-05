@@ -41,6 +41,8 @@
                 <DockPanel LastChildFill="False">
                     <TextBox x:Name="LogsPathBox"
                              Width="240"
+                             Height="50"
+                             TextWrapping="Wrap"
                              IsReadOnly="True"
                              Background="{DynamicResource BMWInputBrush}"
                              Foreground="{DynamicResource BMWTextBrush}"
@@ -77,39 +79,19 @@
             </StackPanel>
 
             <!-- FINAL BUTTONS -->
-            <Grid Margin="0,6,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
+            <Button x:Name="SaveSettingsButton"
+                    Content="Save Settings"
+                    Width="130"
+                    Height="34"
+                    HorizontalAlignment="Left"
+                    HorizontalContentAlignment="Center"
+                    Margin="0,6,0,0"
+                    Background="{DynamicResource BMWSurfaceBrush}"
+                    Foreground="{DynamicResource BMWTextBrush}"
+                    BorderBrush="{DynamicResource BMWAccentBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6" />
 
-                <Button x:Name="SaveSettingsButton"
-                        Content="Save Settings"
-                        Width="130"
-                        Height="34"
-                        HorizontalAlignment="Left"
-                        HorizontalContentAlignment="Center"
-                        Grid.Column="0"
-                        Background="{DynamicResource BMWSurfaceBrush}"
-                        Foreground="{DynamicResource BMWTextBrush}"
-                        BorderBrush="{DynamicResource BMWAccentBrush}"
-                        BorderThickness="1"
-                        CornerRadius="6" />
-
-                <Button x:Name="CloseButton"
-                        Content="Close"
-                        Width="80"
-                        Height="34"
-                        HorizontalAlignment="Right"
-                        HorizontalContentAlignment="Center"
-                        Grid.Column="1"
-                        Background="{DynamicResource BMWSurfaceBrush}"
-                        Foreground="{DynamicResource BMWTextBrush}"
-                        BorderBrush="{DynamicResource BMWAccentBrush}"
-                        BorderThickness="1"
-                        CornerRadius="6" />
-            </Grid>
-            
             <TextBlock Text="The RAID section provides a dedicated advanced settings panel for each individual array."
                        TextWrapping="Wrap"
                        Foreground="{DynamicResource BMWTextBrush}" />

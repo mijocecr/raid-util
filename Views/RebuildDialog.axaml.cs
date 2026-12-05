@@ -1,8 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Threading;
+using RAID_Util.Helpers;
 using System;
 using System.IO;
-using System.Text.RegularExpressions;
 
 namespace RAID_Util.Views
 {
@@ -10,6 +10,7 @@ namespace RAID_Util.Views
     {
         private readonly string _arrayName;
         private readonly DispatcherTimer _timer;
+        private readonly DateTime _openedAt = DateTime.UtcNow;
 
         public RebuildDialog(string arrayName)
         {
@@ -32,36 +33,45 @@ namespace RAID_Util.Views
 
         private void UpdateStatus()
         {
-            if (!File.Exists("/proc/mdstat"))
-                return;
-
-            var text = File.ReadAllText("/proc/mdstat");
-
-            if (!text.Contains(_arrayName))
-                return;
-
-            var match = Regex.Match(text,
-                @"resync\s*=\s*(?<percent>[\d\.]+)%.*?\((?<done>\d+)\/(?<total>\d+)\).*?finish=(?<eta>[\d\.]+)min.*?speed=(?<speed>\d+)K/sec",
-                RegexOptions.Singleline);
-
-            if (!match.Success)
-                return;
-
-            double percent = double.Parse(match.Groups["percent"].Value);
-            long done = long.Parse(match.Groups["done"].Value);
-            long total = long.Parse(match.Groups["total"].Value);
-            double eta = double.Parse(match.Groups["eta"].Value);
-            long speedKB = long.Parse(match.Groups["speed"].Value);
-
-            ProgressBar.Value = percent;
-            PercentText.Text = $"{percent:F1}%  ({done:N0} / {total:N0} blocks)";
-            SpeedText.Text = $"Speed: {speedKB / 1024.0:F1} MB/s";
-            EtaText.Text = $"ETA: {eta:F1} min";
-
-            if (percent >= 100)
+            try
             {
-                _timer.Stop();
-                Close();
+                if (!File.Exists("/proc/mdstat"))
+                    return;
+
+                var mdstat = File.ReadAllText("/proc/mdstat");
+                var progress = MdstatParser.GetProgressInfo(mdstat, _arrayName);
+
+                if (progress is null)
+                {
+                    // Al arrancar puede pasar un segundo hasta que mdstat
+                    // publica la operación; no cerrar en esa ventana.
+                    if (DateTime.UtcNow - _openedAt < TimeSpan.FromSeconds(10))
+                        return;
+
+                    _timer.Stop();
+                    Close();
+                    return;
+                }
+
+                TitleText.Text = $"{progress.Label} {_arrayName}";
+
+                ProgressBar.IsIndeterminate = progress.IsPending;
+                ProgressBar.Value = progress.Percent;
+
+                var blocks = ProgressFormat.Blocks(progress.CompletedBlocks, progress.TotalBlocks);
+
+                PercentText.Text = progress.IsPending
+                    ? "Waiting to start..."
+                    : string.IsNullOrWhiteSpace(blocks)
+                        ? ProgressFormat.Percent(progress.Percent)
+                        : $"{ProgressFormat.Percent(progress.Percent)} — {blocks}";
+
+                SpeedText.Text = $"Speed: {progress.SpeedText}";
+                EtaText.Text = $"ETA: {progress.EtaText}";
+            }
+            catch (Exception ex)
+            {
+                DebugConsole.WriteLine($"[REBUILD] Could not update progress: {ex.Message}");
             }
         }
     }

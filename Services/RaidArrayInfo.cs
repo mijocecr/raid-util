@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using RAID_Util.Helpers;
 
 namespace RAID_Util.Models;
 
@@ -13,7 +14,8 @@ public enum RaidArrayState
     Rebuilding,
     Resync,
     Failed,
-    ReadOnly
+    ReadOnly,
+    Reshaping
 }
 
 public class RaidArrayInfo
@@ -49,8 +51,15 @@ public class RaidArrayInfo
     // PROGRESO / ESTADÍSTICAS
     // ============================================================
 
-    public int RebuildProgress { get; set; } = 0;
+    public double RebuildProgress { get; set; } = 0;
     public string RebuildETA { get; set; } = "";
+    public string RebuildSpeed { get; set; } = "N/A";
+
+    /// <summary>Operación de mdstat en curso: reshape, resync, recovery, check...</summary>
+    public string Operation { get; set; } = "";
+
+    public long? OperationCompletedBlocks { get; set; }
+    public long? OperationTotalBlocks { get; set; }
 
     public string TotalSize { get; set; } = "";
     public string UsableSize { get; set; } = "";
@@ -91,17 +100,44 @@ public class RaidArrayInfo
         State == RaidArrayState.Failed;
 
     public bool IsResyncing =>
-        State == RaidArrayState.Resync ||
-        State == RaidArrayState.Rebuilding;
+        State is RaidArrayState.Resync or RaidArrayState.Rebuilding;
+
+    public bool IsReshaping =>
+        State == RaidArrayState.Reshaping ||
+        Operation.Equals("reshape", System.StringComparison.OrdinalIgnoreCase);
 
     public bool IsRecovering =>
-        State == RaidArrayState.Recovering;
+        State == RaidArrayState.Recovering ||
+        Operation.Equals("recovery", System.StringComparison.OrdinalIgnoreCase);
 
     public bool IsChecking =>
-        StateIcon.Contains("check", System.StringComparison.OrdinalIgnoreCase);
+        Operation.Equals("check", System.StringComparison.OrdinalIgnoreCase) ||
+        Operation.Equals("verify", System.StringComparison.OrdinalIgnoreCase);
 
     public bool IsRepairing =>
-        StateIcon.Contains("repair", System.StringComparison.OrdinalIgnoreCase);
+        Operation.Equals("repair", System.StringComparison.OrdinalIgnoreCase);
+
+    public bool IsOperationActive =>
+        !string.IsNullOrWhiteSpace(Operation) ||
+        State is RaidArrayState.Resync or RaidArrayState.Rebuilding
+            or RaidArrayState.Recovering or RaidArrayState.Reshaping;
+
+    public string OperationLabel
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(Operation))
+                return ProgressFormat.Label(Operation);
+
+            return State switch
+            {
+                RaidArrayState.Reshaping => "Reshaping",
+                RaidArrayState.Recovering => "Recovering",
+                RaidArrayState.Resync or RaidArrayState.Rebuilding => "Rebuilding",
+                _ => ""
+            };
+        }
+    }
 
     public bool IsActive =>
         State == RaidArrayState.Active ||
