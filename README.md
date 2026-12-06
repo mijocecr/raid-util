@@ -169,7 +169,8 @@ It focuses on reliability and does not modify any RAID configuration outside the
 
 ---
 
-<img width="1264" height="842" alt="image" src="https://github.com/user-attachments/assets/7a3e9df3-35f9-41f7-9acd-e62cf985f9da" />
+<img width="1264" height="842" alt="image" src="https://github.com/user-attachments/assets/ffb8eadb-a45c-4087-9d95-3fe5d954f13b" />
+
 
 
 ---
