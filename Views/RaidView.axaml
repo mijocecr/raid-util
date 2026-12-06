@@ -7,12 +7,12 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <!-- ⭐ GRID PRINCIPAL -->
+    <!-- GRID PRINCIPAL: HEADER FIJO + MAESTRO-DETALLE -->
     <Grid RowDefinitions="Auto,*"
           Margin="10"
           RowSpacing="10">
 
-        <!-- ⭐ HEADER FIJO (NO SCROLL) -->
+        <!-- HEADER FIJO (SIN CAMBIOS FUNCIONALES) -->
         <Border Grid.Row="0"
                 Background="{DynamicResource BMWSurfaceElevatedBrush}"
                 Padding="12"
@@ -56,9 +56,7 @@
                         HorizontalAlignment="Stretch"
                         x:Name="BtnAssembleArrays"
                         HorizontalContentAlignment="Center"
-
                         BorderBrush="{DynamicResource BMWHealthHealthyBrush}"
-
                         Classes="HeaderButton" />
 
                 <Button Grid.Row="1" Grid.Column="1"
@@ -66,7 +64,6 @@
                         HorizontalAlignment="Stretch"
                         x:Name="BtnInitialize"
                         HorizontalContentAlignment="Center"
-
                         BorderBrush="{DynamicResource BMWHealthWarningBrush}"
                         Classes="HeaderButton" />
 
@@ -77,16 +74,64 @@
                         x:Name="BtnDeleteArray"
                         BorderBrush="{DynamicResource BMWHealthCriticalBrush}" />
 
-
             </Grid>
         </Border>
 
-        <!-- ⭐ SOLO LA LISTA SCROLLEA -->
-        <ScrollViewer Grid.Row="1"
-                      VerticalScrollBarVisibility="Auto">
-            <StackPanel x:Name="ListArrays"
-                        Spacing="8" />
-        </ScrollViewer>
+      <!-- CUERPO MAESTRO-DETALLE (COLUMNA IZQUIERDA ULTRA COMPACTA) -->
+        <Grid Grid.Row="1"
+              ColumnDefinitions="185,4,*">
+
+            <!-- PANEL IZQUIERDO: ARRAYS -->
+            <Border Grid.Column="0"
+                    MinWidth="165"
+                    Background="{DynamicResource BMWSurfaceElevatedBrush}"
+                    BorderBrush="{DynamicResource BMWBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="6">
+
+                <Grid RowDefinitions="Auto,*">
+                    <TextBlock Grid.Row="0"
+                               Text="ARRAYS"
+                               TextAlignment="Center"
+                               HorizontalAlignment="Center"
+                               FontSize="15"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource BMWTextBrush}"
+                               Margin="2,0,2,6" />
+
+                    <ScrollViewer Grid.Row="1"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="ListArrays"
+                                    Spacing="6" />
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+
+            <!-- SEPARADOR REDIMENSIONABLE -->
+            <GridSplitter Grid.Column="1"
+                          Width="4"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch"
+                          Background="Transparent" />
+
+            <!-- PANEL DERECHO: DETALLE DEL ARRAY Y DISCOS (COMPACTO) -->
+            <Border Grid.Column="2"
+                    Background="{DynamicResource BMWSurfaceElevatedBrush}"
+                    BorderBrush="{DynamicResource BMWBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="8">
+
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="DetailPanel"
+                                Spacing="5" />
+                </ScrollViewer>
+            </Border>
+
+        </Grid>
 
     </Grid>
 

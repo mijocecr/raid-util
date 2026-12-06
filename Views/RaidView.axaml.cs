@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,18 +26,15 @@ namespace RAID_Util.Views;
 
 public partial class RaidView : UserControl
 {
-    private static readonly Thickness DiskCardPadding = new(12);
-    private static readonly Thickness DiskCardMargin = new(0, 0, 0, 10);
-    private static readonly CornerRadius DiskCardRadius = new(8);
-
-    private static readonly Thickness CardPadding = new(12);
-    private static readonly Thickness CardMargin = new(0, 0, 0, 8);
-    private static readonly CornerRadius CardRadius = new(10);
-    private static readonly CornerRadius GlowRadius = new(14);
-
-    private static readonly Thickness ExpandedPadding = new(16);
-    private static readonly Thickness ExpandedMargin = new(0, 0, 0, 16);
-    private static readonly CornerRadius ExpandedRadius = new(10);
+    private static readonly Thickness DiskCardPadding = new(4);
+    private static readonly Thickness DiskCardMargin = new(0, 0, 5, 6);
+    private static readonly CornerRadius DiskCardRadius = new(7);
+  
+    private static readonly Thickness CardPadding = new(7, 6, 5, 6);
+    private static readonly Thickness CardMargin = new(0, 0, 5, 4);
+    private static readonly CornerRadius CardRadius = new(7);
+    
+    private static readonly CornerRadius GlowRadius = new(10);
 
     private static readonly ContextMenu ArrayMenu = new()
     {
@@ -52,12 +48,12 @@ public partial class RaidView : UserControl
             new MenuItem { Header = "Add disk to array", Tag = "add_disk" },
             new MenuItem { Header = "Reshape Array (Expand)", Tag = "reshape" },
             new MenuItem { Header = "Mount persistence", Tag = "toggle_persist" }
-
         }
     };
 
-    private readonly Dictionary<string, Border> _progressBars = new();
-    private readonly Dictionary<string, TextBlock> _progressLabels = new();
+    private readonly Dictionary<string, Border> _progressBars = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, TextBlock> _progressLabels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Border> _arrayCardBorders = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _progressCts;
 
     private static readonly Dictionary<string, IImage> _iconCache = new();
@@ -86,9 +82,7 @@ public partial class RaidView : UserControl
         AttachedToVisualTree += OnAttached;
         DetachedFromVisualTree += OnDetached;
 
-        BtnDeleteArray.IsEnabled = false;
-        BtnConfigArrays.IsEnabled = false;
-        BtnInitialize.IsEnabled = false;
+        SyncSelectionButtons();
 
         foreach (var item in ArrayMenu.Items.OfType<MenuItem>())
         {
@@ -98,10 +92,51 @@ public partial class RaidView : UserControl
                     OnMoreMenuClick(_selectedArray, item.Tag?.ToString());
             };
         }
-
     }
 
-    public bool IsFakeMode => false;
+    public bool IsFakeMode => false; // Cambiar esto a false antes de publicar
+
+    private void SyncSelectionButtons()
+    {
+        var hasSelection = _selectedArray != null;
+        BtnDeleteArray.IsEnabled = hasSelection;
+        BtnConfigArrays.IsEnabled = hasSelection;
+        BtnInitialize.IsEnabled = hasSelection;
+    }
+
+    private void SelectArray(RaidArrayInfo? array, bool toggleMonitoringIfAlreadySelected = false)
+    {
+        if (array != null && _selectedArray == array && toggleMonitoringIfAlreadySelected)
+        {
+            array.IsExpanded = !array.IsExpanded;
+            if (array.IsExpanded)
+            {
+                NotificadorLinux.Enviar($"Monitorizing: {array.Name}\n Started");
+                if (_arrayCardBorders.TryGetValue(array.Name, out var b))
+                    StartMonitoringArray(array, b);
+            }
+            else
+            {
+                StopMonitoringArray();
+                NotificadorLinux.Enviar($"Monitorizing: {array.Name}\n Stopped");
+            }
+        }
+        else if (array != null && !array.IsExpanded)
+        {
+            array.IsExpanded = true;
+            NotificadorLinux.Enviar($"Monitorizing: {array.Name}\n Started");
+            if (_arrayCardBorders.TryGetValue(array.Name, out var b))
+                StartMonitoringArray(array, b);
+        }
+
+        _selectedArray = array;
+
+        foreach (var item in _arrays)
+            item.IsSelected = item == _selectedArray;
+
+        SyncSelectionButtons();
+        BuildDetailPanel(_selectedArray);
+    }
 
     // ----------------- ESTADO DE ARRAYS -----------------
 
@@ -112,10 +147,8 @@ public partial class RaidView : UserControl
             .Select(a => a.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var selected = _arrays
-            .Where(a => a.IsSelected)
-            .Select(a => a.Name)
-            .FirstOrDefault();
+        var selectedName = _selectedArray?.Name
+            ?? _arrays.Where(a => a.IsSelected).Select(a => a.Name).FirstOrDefault();
 
         var monitoring = _monitoringArrayName;
 
@@ -124,8 +157,6 @@ public partial class RaidView : UserControl
         foreach (var a in _arrays)
         {
             a.IsExpanded = expanded.Contains(a.Name);
-            a.IsSelected = selected != null &&
-                           a.Name.Equals(selected, StringComparison.OrdinalIgnoreCase);
 
             if (monitoring != null &&
                 a.Name.Equals(monitoring, StringComparison.OrdinalIgnoreCase))
@@ -168,6 +199,15 @@ public partial class RaidView : UserControl
             if (string.IsNullOrWhiteSpace(a.RebuildETA))
                 a.RebuildETA = "N/A";
         }
+
+        _selectedArray = _arrays.FirstOrDefault(a =>
+            selectedName != null && a.Name.Equals(selectedName, StringComparison.OrdinalIgnoreCase))
+            ?? _arrays.FirstOrDefault();
+
+        if (_selectedArray != null)
+            _selectedArray.IsSelected = true;
+
+        SyncSelectionButtons();
     }
 
     // ----------------- UI PRINCIPAL -----------------
@@ -179,23 +219,31 @@ public partial class RaidView : UserControl
 
         _isBuildingUI = true;
 
-        if (ListArrays == null)
+        if (ListArrays == null || DetailPanel == null)
         {
             _isBuildingUI = false;
             Dispatcher.UIThread.Post(BuildUI);
             return;
         }
 
+        ListArrays.Children.Clear();
+        DetailPanel.Children.Clear();
+        _progressBars.Clear();
+        _progressLabels.Clear();
+        _arrayCardBorders.Clear();
+
         if (_arrays == null || _arrays.Count == 0)
         {
-            ListArrays.Children.Clear();
+            DetailPanel.Children.Add(new TextBlock
+            {
+                Text = "No RAID arrays available.",
+                FontSize = 15,
+                Foreground = (IBrush)Application.Current!.FindResource("BMWTextDimBrush")!,
+                Margin = new Thickness(4)
+            });
             _isBuildingUI = false;
             return;
         }
-
-        ListArrays.Children.Clear();
-        _progressBars.Clear();
-        _progressLabels.Clear();
 
         foreach (var array in _arrays)
         {
@@ -205,14 +253,18 @@ public partial class RaidView : UserControl
 
             var card = BuildArrayCard(array);
             ListArrays.Children.Add(card);
-
-            if (array.IsExpanded)
-            {
-                var expanded = BuildExpandedCard(array);
-                expanded.Tag = $"expanded:{array.Name}";
-                ListArrays.Children.Add(expanded);
-            }
         }
+
+        if (_selectedArray == null)
+            _selectedArray = _arrays.First();
+
+        if (_selectedArray.IsExpanded &&
+            _arrayCardBorders.TryGetValue(_selectedArray.Name, out var activeBorder))
+        {
+            StartMonitoringArray(_selectedArray, activeBorder);
+        }
+
+        BuildDetailPanel(_selectedArray);
 
         _isBuildingUI = false;
     }
@@ -251,11 +303,6 @@ public partial class RaidView : UserControl
         return "";
     }
 
-    /// <summary>
-    /// Color del progreso según la operación. El reshape usa azul para
-    /// distinguirlo de un resync/rebuild normal, y recovery usa ámbar porque
-    /// suele implicar un disco que falló.
-    /// </summary>
     private Color GetOperationColor(RaidArrayInfo array)
     {
         var isDark = Application.Current!.ActualThemeVariant == ThemeVariant.Dark;
@@ -276,10 +323,6 @@ public partial class RaidView : UserControl
         return isDark ? Color.Parse("#1C69D4") : Color.Parse("#0A4FB3");
     }
 
-    /// <summary>
-    /// Texto único del progreso, compartido por la construcción y la
-    /// actualización de la tarjeta para que nunca diverjan.
-    /// </summary>
     private static string BuildProgressText(RaidArrayInfo array)
     {
         var label = array.OperationLabel;
@@ -301,302 +344,218 @@ public partial class RaidView : UserControl
 
         return text;
     }
-    
+
     private Border BuildArrayCard(RaidArrayInfo array)
-{
-    var safeName = array.Name ?? "Unknown";
-    var safeLevel = array.Level ?? "N/A";
-    var safeState = Enum.IsDefined(typeof(RaidArrayState), array.State)
-        ? array.State.ToString()
-        : "Unknown";
-    var safeTotalSize = array.TotalSize ?? "Unknown";
-    var safePath = array.Path ?? "/dev/unknown";
-    var safeParity = array.ParitySize ?? "N/A";
-    var safeDisks = array.Disks ?? new List<RaidDiskInfo>();
-
-    var activeCount = safeDisks.Count(d => d.RaidMembership == RaidMembership.Active);
-    var faultyCount = safeDisks.Count(d => d.RaidMembership == RaidMembership.Faulty);
-
-    var safeIcon = string.IsNullOrWhiteSpace(array.StateIcon)
-        ? GetStateIcon(array.State)
-        : array.StateIcon;
-
-    var icon = LoadImage(safeIcon, 150);
-    icon.Margin = new Thickness(4);
-    icon.VerticalAlignment = VerticalAlignment.Center;
-
-    var name = new TextBlock
     {
-        Text = $"{safeName} ({safeLevel})",
-        FontSize = 22,
-        Foreground = (IBrush)Application.Current!.FindResource("BMWTextBrush")!,
-        FontWeight = FontWeight.Bold,
-        Margin = new Thickness(0, 0, 0, 4)
-    };
+        var safeName = array.Name ?? "Unknown";
+        var safeLevel = array.Level ?? "N/A";
+        var safeState = Enum.IsDefined(typeof(RaidArrayState), array.State)
+            ? array.State.ToString()
+            : "Unknown";
+        var safeDisks = array.Disks ?? new List<RaidDiskInfo>();
+        var isSelected = _selectedArray == array;
 
-    var info = new StackPanel { Spacing = 2 };
-    info.Children.Add(name);
+        var statusDot = BuildArrayStatusDot(array);
 
-    var dimBrush = (IBrush)Application.Current!.FindResource("BMWTextDimBrush")!;
+        var textBrush = (IBrush)Application.Current!.FindResource("BMWTextBrush")!;
+        var dimBrush = (IBrush)Application.Current!.FindResource("BMWTextDimBrush")!;
+        var accentBrush = (IBrush)Application.Current!.FindResource("BMWAccentBrush")!;
 
-    info.Children.Add(new TextBlock { Text = $"State: {safeState}", FontSize = 14, Foreground = dimBrush });
-    info.Children.Add(new TextBlock { Text = $"Disks: {safeDisks.Count} ({activeCount} OK, {faultyCount} Faulty)", FontSize = 14, Foreground = dimBrush });
-    info.Children.Add(new TextBlock { Text = $"Size: {safeTotalSize}", FontSize = 14, Foreground = dimBrush });
-    info.Children.Add(new TextBlock { Text = $"Path: {safePath}", FontSize = 14, Foreground = dimBrush });
-    info.Children.Add(new TextBlock { Text = $"Persist Mount: {(array.PersistMount ? "YES" : "NO")}  Parity: {safeParity}", FontSize = 14, Foreground = dimBrush });
-
-    // ============================================================
-    //  PROGRESS BAR (resync, recovery, reshape, check, repair...)
-    // ============================================================
-    var opLabel = GetOperationLabel(array);
-    var hasOperation = array.IsOperationActive ||
-                       (array.RebuildProgress > 0 && array.RebuildProgress < 100);
-
-    if (hasOperation)
-    {
-        var opColor = GetOperationColor(array);
-
-        var opText = new TextBlock
+        var titleText = new TextBlock
         {
-            Text = BuildProgressText(array),
+            Text = safeName.ToUpperInvariant(),
             FontSize = 14,
+            FontWeight = FontWeight.Bold,
+            Foreground = textBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+
+        var levelText = new TextBlock
+        {
+            Text = safeLevel.ToUpperInvariant(),
+            FontSize = 10,
             FontWeight = FontWeight.SemiBold,
-            Foreground = new SolidColorBrush(opColor),
-            Margin = new Thickness(0, 8, 0, 0)
+            Foreground = accentBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
 
-        var barContainer = new Border
+        var metaText = new TextBlock
         {
-            Background = new SolidColorBrush(opColor, 0.18),
-            Height = 12,
-            CornerRadius = new CornerRadius(6),
-            Margin = new Thickness(0, 2, 0, 0),
-            ClipToBounds = true
-        };
-
-        var barFill = new Border
-        {
-            Background = new SolidColorBrush(opColor),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            Height = 12,
-            CornerRadius = new CornerRadius(6),
-            IsVisible = array.RebuildProgress > 0
-        };
-
-        void RefreshBarWidth()
-        {
-            var pct = Math.Clamp(array.RebuildProgress, 0, 100) / 100.0;
-            barFill.Width = Math.Max(0, barContainer.Bounds.Width * pct);
-        }
-
-        barContainer.AttachedToVisualTree += (_, _) => RefreshBarWidth();
-        barContainer.SizeChanged += (_, _) => RefreshBarWidth();
-
-        barContainer.Child = barFill;
-
-        info.Children.Add(opText);
-        info.Children.Add(barContainer);
-
-        _progressBars[safeName] = barFill;
-        _progressLabels[safeName] = opText;
-    }
-    else if (!string.IsNullOrWhiteSpace(opLabel))
-    {
-        info.Children.Add(new TextBlock
-        {
-            Text = opLabel,
-            FontSize = 14,
+            Text = $"{safeDisks.Count} disks • {safeState}",
+            FontSize = 10,
             Foreground = dimBrush,
-            Margin = new Thickness(0, 8, 0, 0)
-        });
-    }
-
-    // ============================================================
-    //  CONTROLES SUPERIORES (CheckBox + More)
-    // ============================================================
-
-    var chkSelect = new CheckBox
-    {
-        VerticalAlignment = VerticalAlignment.Top,
-        HorizontalAlignment = HorizontalAlignment.Right,
-        IsChecked = _selectedArray == array
-    };
-
-    chkSelect.IsCheckedChanged += (_, _) =>
-    {
-        if (chkSelect.IsChecked == true)
-        {
-            _selectedArray = array;
-            ClearOtherSelections(array);
-            BtnDeleteArray.IsEnabled = true;
-            BtnConfigArrays.IsEnabled = true;
-            BtnInitialize.IsEnabled = true;
-        }
-        else
-        {
-            if (_selectedArray == array)
-                _selectedArray = null;
-
-            BtnDeleteArray.IsEnabled = false;
-            BtnConfigArrays.IsEnabled = false;
-            BtnInitialize.IsEnabled = false;
-        }
-    };
-
-    var btnMore = new Button
-    {
-        Content = "More",
-        Classes = { "MoreButton" },
-        VerticalContentAlignment = VerticalAlignment.Center,
-        HorizontalContentAlignment = HorizontalAlignment.Center
-    };
-
-    btnMore.Click += (_, _) =>
-    {
-        _selectedArray = array;
-
-        //Actualizar texto dinámico
-        foreach (var item in ArrayMenu.Items.OfType<MenuItem>())
-        {
-            if (item.Tag?.ToString() == "toggle_persist")
-            {
-                item.Header = array.PersistMount
-                    ? "Remove persistent mount"
-                    : "Persist mount";
-            }
-        }
-
-        ArrayMenu.PlacementTarget = btnMore;
-        ArrayMenu.Open(btnMore);
-    };
-
-
-    // ============================================================
-    //  BOTÓN ADOPT RAID ARRAY (solo md127 sin persistencia)
-    // ============================================================
-    if (safeName == "md127" && array.PersistMount == false)
-    {
-        // Deshabilitar CheckBox y More
-        chkSelect.IsEnabled = false;
-        btnMore.IsEnabled = false;
-
-        var adoptButton = new Button
-        {
-            Content = "Adopt Raid Array",
-            Margin = new Thickness(0, 10, 0, 0),
-            Classes = { "ActionButton" }
+            TextWrapping = TextWrapping.Wrap
         };
 
-        adoptButton.Click += (_, _) =>
+        var btnMore = new Button
         {
-            OnAdoptRequested(array);
+            Content = "More",
+            Classes = { "MoreButton" },
+            MinWidth = 0,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(6, 1),
+            Margin = new Thickness(0, 3, 0, 0),
+            FontSize = 10,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center
         };
 
-        info.Children.Add(adoptButton);
-    }
-
-  
-    var topRightPanel = new StackPanel
-    {
-        Orientation = Orientation.Horizontal,
-        HorizontalAlignment = HorizontalAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Top,
-        Spacing = 6
-    };
-
-    topRightPanel.Children.Add(chkSelect);
-    topRightPanel.Children.Add(btnMore);
-
-    var grid = new Grid
-    {
-        ColumnDefinitions =
+        btnMore.Click += (_, _) =>
         {
-            new ColumnDefinition(GridLength.Auto),
-            new ColumnDefinition(GridLength.Star)
-        }
-    };
+            SelectArray(array);
 
-    grid.Children.Add(icon);
-    Grid.SetColumn(icon, 0);
-
-    grid.Children.Add(info);
-    Grid.SetColumn(info, 1);
-
-    var overlay = new Grid
-    {
-        RowDefinitions =
-        {
-            new RowDefinition(GridLength.Auto),
-            new RowDefinition(GridLength.Star)
-        }
-    };
-
-    overlay.Children.Add(topRightPanel);
-    Grid.SetRow(topRightPanel, 0);
-
-    overlay.Children.Add(grid);
-    Grid.SetRow(grid, 1);
-
-    var glowColor = GetArrayGlowColor(array.State);
-    var glowBrush = new SolidColorBrush(glowColor) { Opacity = 0.35 };
-
-    var glowBorder = new Border
-    {
-        Background = glowBrush,
-        CornerRadius = GlowRadius,
-        Padding = new Thickness(0),
-        Margin = CardMargin
-    };
-
-    var cardBorder = new Border
-    {
-        Background = (IBrush)Application.Current!.FindResource("BMWSurfaceElevatedBrush")!,
-        CornerRadius = CardRadius,
-        Cursor = new Cursor(StandardCursorType.Hand),
-        Padding = CardPadding,
-        Child = overlay
-    };
-
-    glowBorder.Child = cardBorder;
-
-    AnimateArrayGlow(glowBorder);
-
-    cardBorder.PointerPressed += (_, _) =>
-    {
-        array.IsExpanded = !array.IsExpanded;
-
-        var parent = ListArrays;
-        var index = parent.Children.IndexOf(glowBorder);
-
-        if (array.IsExpanded)
-        {
-            NotificadorLinux.Enviar($"Monitorizing: {safeName}\n Started");
-            StartMonitoringArray(array, cardBorder);
-
-            var expanded = BuildExpandedCard(array);
-            expanded.Tag = $"expanded:{safeName}";
-            parent.Children.Insert(index + 1, expanded);
-        }
-        else
-        {
-            StopMonitoringArray();
-            NotificadorLinux.Enviar($"Monitorizing: {safeName}\n Stopped");
-
-            foreach (var child in parent.Children.ToList())
+            foreach (var item in ArrayMenu.Items.OfType<MenuItem>())
             {
-                if (child is Border b &&
-                    b.Tag is string tag &&
-                    tag == $"expanded:{safeName}")
+                if (item.Tag?.ToString() == "toggle_persist")
                 {
-                    parent.Children.Remove(b);
-                    break;
+                    item.Header = array.PersistMount
+                        ? "Remove persistent mount"
+                        : "Persist mount";
                 }
             }
-        }
-    };
 
-    return glowBorder;
-}
+            ArrayMenu.PlacementTarget = btnMore;
+            ArrayMenu.Open(btnMore);
+        };
+
+        if (safeName.Equals("md127", StringComparison.OrdinalIgnoreCase) && array.PersistMount == false)
+            btnMore.IsEnabled = false;
+
+        var centerStack = new StackPanel
+        {
+            Spacing = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { titleText, levelText, metaText, btnMore }
+        };
+
+        var grid = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Auto)
+            },
+            ColumnSpacing = 6,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        grid.Children.Add(centerStack);
+        Grid.SetColumn(centerStack, 0);
+
+        statusDot.HorizontalAlignment = HorizontalAlignment.Right;
+        statusDot.VerticalAlignment = VerticalAlignment.Top;
+        statusDot.Margin = new Thickness(0, 2, 0, 0);
+        grid.Children.Add(statusDot);
+        Grid.SetColumn(statusDot, 1);
+
+        var glowColor = GetArrayGlowColor(array.State);
+        var baseSurface = (IBrush)Application.Current!.FindResource("BMWSurfaceElevatedBrush")!;
+        var borderDefault = (IBrush)Application.Current!.FindResource("BMWBorderBrush")!;
+
+        var cardBorder = new Border
+        {
+            Background = isSelected
+                ? new SolidColorBrush(glowColor) { Opacity = 0.14 }
+                : baseSurface,
+            BorderBrush = isSelected ? accentBrush : borderDefault,
+            BorderThickness = new Thickness(isSelected ? 1.5 : 1),
+            CornerRadius = CardRadius,
+            Margin = CardMargin,
+            Cursor = new Cursor(StandardCursorType.Hand),
+            Padding = CardPadding,
+            Child = grid
+        };
+
+        _arrayCardBorders[safeName] = cardBorder;
+        AnimateArrayGlow(cardBorder);
+
+        cardBorder.PointerPressed += (_, e) =>
+        {
+            if (e.Source is Button)
+                return;
+
+            SelectArray(array, toggleMonitoringIfAlreadySelected: _selectedArray == array);
+            BuildUI();
+        };
+
+        return cardBorder;
+    }
+   
+   
+    private Border BuildArrayStatusDot(RaidArrayInfo array)
+    {
+        Color color = array.State switch
+        {
+            RaidArrayState.Clean or RaidArrayState.Active => Color.FromRgb(0, 200, 0),
+            RaidArrayState.ReadOnly => Color.FromRgb(0, 150, 255),
+            RaidArrayState.Rebuilding or RaidArrayState.Resync or
+            RaidArrayState.Reshaping or RaidArrayState.Recovering => Color.FromRgb(255, 200, 0),
+            RaidArrayState.Degraded => Color.FromRgb(255, 165, 0),
+            RaidArrayState.Failed => Color.FromRgb(220, 0, 0),
+            _ => Color.FromRgb(90, 90, 90)
+        };
+
+        var glow = new Border
+        {
+            Width = 24,
+            Height = 24,
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(color) { Opacity = 0.35 },
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var dot = new Border
+        {
+            Width = 13,
+            Height = 13,
+            CornerRadius = new CornerRadius(6.5),
+            Background = new SolidColorBrush(color),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var container = new Grid
+        {
+            Width = 24,
+            Height = 24
+        };
+
+        container.Children.Add(glow);
+        container.Children.Add(dot);
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (array.State == RaidArrayState.Failed)
+            {
+                AnimateSOS(glow);
+                return;
+            }
+
+            if (array.State == RaidArrayState.Degraded)
+            {
+                AnimateWarning(glow);
+                return;
+            }
+
+            if (array.State is RaidArrayState.Rebuilding or RaidArrayState.Resync or
+                RaidArrayState.Reshaping or RaidArrayState.Recovering ||
+                IsArrayInOperation(array))
+            {
+                AnimateRebuild(glow);
+            }
+        });
+
+        return new Border
+        {
+            Child = container,
+            Background = Brushes.Transparent,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+    }
+    
+    
+    
 
     private async void OnAdoptRequested(RaidArrayInfo array)
     {
@@ -639,8 +598,6 @@ public partial class RaidView : UserControl
         }
     }
 
-
-    
     private void StartProgressAutoRefresh()
     {
         StopProgressAutoRefresh();
@@ -648,14 +605,8 @@ public partial class RaidView : UserControl
         _progressCts = new CancellationTokenSource();
         var token = _progressCts.Token;
 
-        // Suscribirnos al evento global del estado RAID
         RaidStateService.Instance.StateChanged += OnRaidStateChanged;
 
-        // Sondeo propio: RaidStateService.RefreshAsync no se invoca en ningún
-        // otro sitio, así que sin este bucle las barras de reshape/resync
-        // nunca avanzaban. Solo se consulta mdadm cuando /proc/mdstat indica
-        // que hay una operación activa, más una lectura final para confirmar
-        // que terminó.
         Task.Run(async () =>
         {
             var hadOperation = false;
@@ -693,7 +644,6 @@ public partial class RaidView : UserControl
                 }
                 catch
                 {
-                    // Cancelación o CTS ya liberado al cerrar la vista.
                     return;
                 }
             }
@@ -712,23 +662,18 @@ public partial class RaidView : UserControl
         }
     }
 
-    
-
     private static bool IsArrayInOperation(RaidArrayInfo array) =>
         array.IsOperationActive ||
         (array.RebuildProgress > 0 && array.RebuildProgress < 100);
 
     private async void OnRaidStateChanged()
     {
-        // Si la vista no está adjunta al árbol visual → no actualizar
         if (VisualRoot == null)
             return;
 
         var stateService = RaidStateService.Instance;
         var finished = false;
 
-        // RaidStateService notifica desde un hilo de fondo: todos los cambios
-        // de estado y de UI se hacen en el hilo de interfaz.
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             foreach (var updated in stateService.Arrays)
@@ -756,16 +701,10 @@ public partial class RaidView : UserControl
             }
         });
 
-        // Al terminar la operación hay que releer el array: el estado, el
-        // tamaño y los discos pueden haber cambiado (p. ej. fin de reshape).
         if (finished)
             await RefreshArraysQuietAsync();
     }
 
-    /// <summary>
-    /// Recarga los arrays sin mostrar el diálogo de carga. Se usa cuando una
-    /// operación termina en segundo plano para no interrumpir al usuario.
-    /// </summary>
     private async Task RefreshArraysQuietAsync()
     {
         try
@@ -776,7 +715,6 @@ public partial class RaidView : UserControl
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                // Evitar vaciar la vista si la lectura falló de forma transitoria.
                 if (arrays.Count == 0 && _arrays.Count > 0)
                     return;
 
@@ -793,10 +731,9 @@ public partial class RaidView : UserControl
         }
     }
 
-
     private void UpdateArrayCardProgress(RaidArrayInfo array)
     {
-        if (array is null || ListArrays is null)
+        if (array is null)
             return;
 
         var key = array.Name;
@@ -815,12 +752,11 @@ public partial class RaidView : UserControl
             return;
         }
 
-        // La operación empezó después de dibujar la tarjeta: hay que crearla
-        // de nuevo para que existan la barra y el texto de progreso.
         if (!_progressLabels.TryGetValue(key, out var progressText) ||
             !_progressBars.TryGetValue(key, out var barFill))
         {
-            BuildUI();
+            if (_selectedArray == array)
+                BuildDetailPanel(array);
             return;
         }
 
@@ -855,19 +791,19 @@ public partial class RaidView : UserControl
         animation.Children.Add(new KeyFrame
         {
             Cue = new Cue(0),
-            Setters = { new Setter(Border.OpacityProperty, 0.85) }
+            Setters = { new Setter(Border.OpacityProperty, 0.90) }
         });
 
         animation.Children.Add(new KeyFrame
         {
             Cue = new Cue(0.5),
-            Setters = { new Setter(Border.OpacityProperty, 0.65) }
+            Setters = { new Setter(Border.OpacityProperty, 0.70) }
         });
 
         animation.Children.Add(new KeyFrame
         {
             Cue = new Cue(1),
-            Setters = { new Setter(Border.OpacityProperty, 0.85) }
+            Setters = { new Setter(Border.OpacityProperty, 0.90) }
         });
 
         animation.RunAsync(glowBorder);
@@ -879,144 +815,254 @@ public partial class RaidView : UserControl
             if (arr != selected)
                 arr.IsSelected = false;
 
-        BtnDeleteArray.IsEnabled = _selectedArray != null;
+        SyncSelectionButtons();
     }
 
-    private Border BuildExpandedCard(RaidArrayInfo array)
+    private void BuildDetailPanel(RaidArrayInfo? array)
     {
-        var panel = new StackPanel { Spacing = 14 };
+        if (DetailPanel == null)
+            return;
+
+        DetailPanel.Children.Clear();
+        _progressBars.Clear();
+        _progressLabels.Clear();
 
         var textBrush = (IBrush)Application.Current!.FindResource("BMWTextBrush")!;
+        var dimBrush = (IBrush)Application.Current!.FindResource("BMWTextDimBrush")!;
         var accentBrush = (IBrush)Application.Current!.FindResource("BMWAccentBrush")!;
 
-        panel.Children.Add(new TextBlock
+        if (array == null)
         {
-            Text = $"{array.Name} • {array.Level}",
-            HorizontalAlignment = HorizontalAlignment.Center,
-            TextAlignment = TextAlignment.Center,
-            FontSize = 20,
+            DetailPanel.Children.Add(new TextBlock
+            {
+                Text = "Select an array on the left to inspect its disks.",
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 13,
+                Foreground = dimBrush
+            });
+            return;
+        }
+
+        var safeName = array.Name ?? "Unknown";
+        var safeLevel = array.Level ?? "N/A";
+        var safeState = Enum.IsDefined(typeof(RaidArrayState), array.State)
+            ? array.State.ToString()
+            : "Unknown";
+        var safeTotalSize = array.TotalSize ?? "Unknown";
+        var safePath = array.Path ?? "/dev/unknown";
+        var safeParity = array.ParitySize ?? "N/A";
+        var safeDisks = array.Disks ?? new List<RaidDiskInfo>();
+        var activeCount = safeDisks.Count(d => d.RaidMembership == RaidMembership.Active);
+        var faultyCount = safeDisks.Count(d => d.RaidMembership == RaidMembership.Faulty);
+
+        DetailPanel.Children.Add(new TextBlock
+        {
+            Text = safeName.ToUpperInvariant(),
+            FontSize = 18,
             FontWeight = FontWeight.Bold,
             Foreground = textBrush,
-            Margin = new Thickness(0, 0, 0, 4)
-        });
-
-        panel.Children.Add(new TextBlock
-        {
-            Text = $"State: {array.State}",
             HorizontalAlignment = HorizontalAlignment.Center,
-            TextAlignment = TextAlignment.Center,
-            FontSize = 13,
-            Foreground = accentBrush,
-            Margin = new Thickness(0, 0, 0, 8)
+            TextAlignment = TextAlignment.Center
         });
 
-        panel.Children.Add(BuildMountOptions(array));
-
-        foreach (var disk in array.Disks)
-            panel.Children.Add(BuildDiskCard(array, disk));
-
-        return new Border
+        DetailPanel.Children.Add(new TextBlock
         {
-            Background = (IBrush)Application.Current!.FindResource("BMWSurfaceElevatedBrush")!,
-            CornerRadius = ExpandedRadius,
-            Padding = ExpandedPadding,
-            Margin = ExpandedMargin,
-            Child = panel
-        };
+            Text = $"{safeLevel} • {safeState} • {safeDisks.Count} disks ({activeCount} OK, {faultyCount} Faulty)",
+            FontSize = 12,
+            Foreground = accentBrush,
+            TextWrapping = TextWrapping.Wrap,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center
+        });
+
+        DetailPanel.Children.Add(new TextBlock
+        {
+            Text = $"Size: {safeTotalSize} • Parity: {safeParity} • Persist: {(array.PersistMount ? "YES" : "NO")}",
+            FontSize = 11,
+            Foreground = dimBrush,
+            TextWrapping = TextWrapping.Wrap,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center
+        });
+
+        if (safeName.Equals("md127", StringComparison.OrdinalIgnoreCase) && array.PersistMount == false)
+        {
+            var adoptButton = new Button
+            {
+                Content = "Adopt Raid Array",
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Padding = new Thickness(10, 4),
+                FontSize = 12,
+                Classes = { "ActionButton" }
+            };
+            adoptButton.Click += (_, _) => OnAdoptRequested(array);
+            DetailPanel.Children.Add(adoptButton);
+        }
+
+        var opLabel = GetOperationLabel(array);
+        var hasOperation = array.IsOperationActive ||
+                           (array.RebuildProgress > 0 && array.RebuildProgress < 100);
+
+        if (hasOperation)
+        {
+            var opColor = GetOperationColor(array);
+
+            var opText = new TextBlock
+            {
+                Text = BuildProgressText(array),
+                FontSize = 12,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = new SolidColorBrush(opColor),
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+
+            var barContainer = new Border
+            {
+                Background = new SolidColorBrush(opColor, 0.18),
+                Height = 10,
+                CornerRadius = new CornerRadius(5),
+                ClipToBounds = true
+            };
+
+            var barFill = new Border
+            {
+                Background = new SolidColorBrush(opColor),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Height = 10,
+                CornerRadius = new CornerRadius(5),
+                IsVisible = array.RebuildProgress > 0
+            };
+
+            void RefreshBarWidth()
+            {
+                var pct = Math.Clamp(array.RebuildProgress, 0, 100) / 100.0;
+                barFill.Width = Math.Max(0, barContainer.Bounds.Width * pct);
+            }
+
+            barContainer.AttachedToVisualTree += (_, _) => RefreshBarWidth();
+            barContainer.SizeChanged += (_, _) => RefreshBarWidth();
+            barContainer.Child = barFill;
+
+            DetailPanel.Children.Add(opText);
+            DetailPanel.Children.Add(barContainer);
+
+            _progressBars[safeName] = barFill;
+            _progressLabels[safeName] = opText;
+        }
+        else if (!string.IsNullOrWhiteSpace(opLabel))
+        {
+            DetailPanel.Children.Add(new TextBlock
+            {
+                Text = opLabel,
+                FontSize = 12,
+                Foreground = dimBrush
+            });
+        }
+
+        DetailPanel.Children.Add(BuildMountOptions(array));
+
+        foreach (var disk in safeDisks)
+            DetailPanel.Children.Add(BuildDiskCard(array, disk));
     }
 
-    
-    private Control BuildMountOptions(RaidArrayInfo array)
-{
-    var cfg = ArrayConfigService.Load(array.BaseName);
-    var mountPoint = MountOptionsService.EffectiveArrayMountPoint(array.Name, cfg.MountPoint);
-
-    var isMounted = MountService.IsMounted(mountPoint);
-
-    var panel = new StackPanel
+   private Control BuildMountOptions(RaidArrayInfo array)
     {
-        Spacing = 12,
-        Margin = new Thickness(0, 0, 0, 10)
-    };
+        var cfg = ArrayConfigService.Load(array.BaseName);
+        var mountPoint = MountOptionsService.EffectiveArrayMountPoint(array.Name, cfg.MountPoint);
 
-    var buttonsRow = new StackPanel
-    {
-        Orientation = Orientation.Horizontal,
-        Spacing = 10,
-        HorizontalAlignment = HorizontalAlignment.Right
-    };
+        var isMounted = MountService.IsMounted(mountPoint);
 
-    var btnMount = new Button
-    {
-        Content = isMounted ? "Unmount" : "Mount",
-        HorizontalContentAlignment = HorizontalAlignment.Center,
-        VerticalContentAlignment = VerticalAlignment.Center,
-        Classes = { "PrimaryButton" },
-        Width = 100
-    };
+        var panel = new StackPanel
+        {
+            Spacing = 4,
+            Margin = new Thickness(0, 2, 0, 4)
+        };
+        
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"Mount Path: {mountPoint}",
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            Foreground = (IBrush)Application.Current!.FindResource("BMWTextDimBrush")!
+        });
 
-    btnMount.Click += async (_, _) =>
-    {
-        try
+        var buttonsRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+
+        var btnMount = new Button
+        {
+            Content = isMounted ? "Unmount" : "Mount",
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Classes = { "PrimaryButton" },
+            Padding = new Thickness(8, 3),
+            FontSize = 12,
+            MinWidth = 76
+        };
+
+        btnMount.Click += async (_, _) =>
+        {
+            try
+            {
+                if (MountService.IsMounted(mountPoint))
+                {
+                    MountService.Unmount(mountPoint);
+                }
+                else
+                {
+                    if (!MountService.Mount(array.Path, mountPoint, cfg))
+                        await ShowInfo("Error", $"No se pudo montar {array.Path} en {mountPoint}.");
+                }
+
+                BuildDetailPanel(array);
+            }
+            catch (Exception ex)
+            {
+                NotificadorLinux.Enviar($"Mount error:\n{ex.Message}", 6000, "critical");
+                await ShowInfo("Error", $"Mount operation failed:\n{ex.Message}");
+            }
+        };
+
+        var btnOpen = new Button
+        {
+            Content = "Open",
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Classes = { "SecondaryButton" },
+            Padding = new Thickness(8, 3),
+            FontSize = 12,
+            MinWidth = 68,
+            IsEnabled = isMounted
+        };
+
+        btnOpen.Click += (_, _) =>
         {
             if (MountService.IsMounted(mountPoint))
-            {
-                MountService.Unmount(mountPoint);
-            }
-            else
-            {
-                if (!MountService.Mount(array.Path, mountPoint, cfg))
-                    await ShowInfo("Error", $"No se pudo montar {array.Path} en {mountPoint}.");
-            }
+                DesktopHelper.OpenPath(mountPoint);
+        };
 
-            BuildUI();
-        }
-        catch (Exception ex)
-        {
-            NotificadorLinux.Enviar($"Mount error:\n{ex.Message}", 6000, "critical");
-            await ShowInfo("Error", $"Mount operation failed:\n{ex.Message}");
-        }
-    };
+        buttonsRow.Children.Add(btnMount);
+        buttonsRow.Children.Add(btnOpen);
 
-    var btnOpen = new Button
-    {
-        Content = "Open",
-        HorizontalContentAlignment = HorizontalAlignment.Center,
-        VerticalContentAlignment = VerticalAlignment.Center,
-        Classes = { "SecondaryButton" },
-        Width = 90,
-        IsEnabled = isMounted
-    };
+        panel.Children.Add(buttonsRow);
 
-    btnOpen.Click += (_, _) =>
-    {
-        if (MountService.IsMounted(mountPoint))
-            DesktopHelper.OpenPath(mountPoint);
-    };
+      
 
-    buttonsRow.Children.Add(btnMount);
-    buttonsRow.Children.Add(btnOpen);
-
-    panel.Children.Add(buttonsRow);
-
-    panel.Children.Add(new TextBlock
-    {
-        Text = $"Mount Path: {mountPoint}",
-        FontSize = 14,
-        HorizontalAlignment = HorizontalAlignment.Left,
-        Foreground = (IBrush)Application.Current!.FindResource("BMWTextDimBrush")!
-    });
-
-    return panel;
-}
-
+        return panel;
+    }
     
-    
-    
-    private Border BuildDiskCard(RaidArrayInfo array, RaidDiskInfo disk)
+   private Border BuildDiskCard(RaidArrayInfo array, RaidDiskInfo disk)
     {
-        var icon = LoadImage(disk.Icon, 72);
-        icon.Margin = new Thickness(2);
+        var icon = LoadImage(disk.Icon, 56);
+        icon.Margin = new Thickness(0, 0, 4, 0);
+        icon.VerticalAlignment = VerticalAlignment.Center;
 
         var textBrush = (IBrush)Application.Current!.FindResource("BMWTextBrush")!;
         var dimBrush = (IBrush)Application.Current!.FindResource("BMWTextDimBrush")!;
@@ -1024,53 +1070,62 @@ public partial class RaidView : UserControl
         var name = new TextBlock
         {
             Text = disk.Name,
-            FontSize = 17,
-            Foreground = textBrush
-        };
-
-        var model = new TextBlock
-        {
-            Text = $"Model: {disk.Model}",
-            FontSize = 14,
-            Foreground = dimBrush
-        };
-
-        var size = new TextBlock
-        {
-            Text = $"Size: {disk.Size}",
-            FontSize = 14,
-            Foreground = dimBrush
-        };
-
-        var role = new TextBlock
-        {
-            Text = $"RAID Role: {disk.RaidMembership}",
-            FontSize = 14,
-            Foreground = dimBrush
+            FontSize = 15,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = textBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
 
         var smart = new TextBlock
         {
             Text = $"SMART: {disk.State}",
-            FontSize = 14,
+            FontSize = 12,
+            Foreground = dimBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+
+        var capacity = new TextBlock
+        {
+            Text = $"Capacity: {disk.Size}",
+            FontSize = 12,
+            TextTrimming = TextTrimming.CharacterEllipsis,
             Foreground = dimBrush
+        };
+
+        var role = new TextBlock
+        {
+            Text = $"Role: {disk.RaidMembership}",
+            FontSize = 12,
+            Foreground = dimBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
 
         var textStack = new StackPanel
         {
-            Spacing = 2,
+            Spacing = 1,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { name, model, size, role, smart }
+            Children = { name, smart, capacity, role }
+        };
+
+        var model = new TextBlock
+        {
+            Text = $"{disk.Model}",
+            TextAlignment = TextAlignment.Center,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = dimBrush
         };
 
         var statusDot = BuildStatusDot(disk);
+        statusDot.HorizontalAlignment = HorizontalAlignment.Center;
 
         var manageButton = new Button
         {
             Content = "More",
-            
-            Height = 32,
-            Margin = new Thickness(10),
+            Padding = new Thickness(7, 2),
+            FontSize = 11,
+            MinWidth = 0,
+            HorizontalAlignment = HorizontalAlignment.Center,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
             Classes = { "IconButton" }
@@ -1084,14 +1139,28 @@ public partial class RaidView : UserControl
             menu.Open(manageButton);
         };
 
+        // Botón More arriba del indicador de estado
+        var rightStack = new StackPanel
+        {
+            Spacing = 4,
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Children = { manageButton, statusDot }
+        };
+
         var grid = new Grid
         {
             ColumnDefinitions =
             {
                 new ColumnDefinition(GridLength.Auto),
                 new ColumnDefinition(GridLength.Star),
-                new ColumnDefinition(GridLength.Auto),
                 new ColumnDefinition(GridLength.Auto)
+            },
+            RowDefinitions =
+            {
+                new RowDefinition(GridLength.Auto),
+                new RowDefinition(GridLength.Auto)
             },
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -1102,11 +1171,12 @@ public partial class RaidView : UserControl
         grid.Children.Add(textStack);
         Grid.SetColumn(textStack, 1);
 
-        grid.Children.Add(manageButton);
-        Grid.SetColumn(manageButton, 2);
+        grid.Children.Add(rightStack);
+        Grid.SetColumn(rightStack, 2);
 
-        grid.Children.Add(statusDot);
-        Grid.SetColumn(statusDot, 3);
+        grid.Children.Add(model);
+        Grid.SetRow(model, 1);
+        Grid.SetColumnSpan(model, 3);
 
         return new Border
         {
@@ -1119,53 +1189,44 @@ public partial class RaidView : UserControl
             Child = grid
         };
     }
+    
 
     private ContextMenu BuildDiskMenu(RaidArrayInfo array, RaidDiskInfo disk)
     {
         var menu = new ContextMenu();
 
-        // Siempre disponible
         menu.Items.Add(new MenuItem { Header = "SMART Info", Tag = "smart" });
 
-        // RAID0 y Linear → NO permiten ninguna operación de gestión
         if (array.IsRaid0 || array.IsLinear)
         {
-            // Solo SMART, nada más
             AttachMenuHandlers(menu, array, disk);
             return menu;
         }
 
-        // --- A partir de aquí solo RAID1/5/6/10 ---
-
-        // Mark as Faulty
         if (array.SupportsFaultyMark &&
             disk.RaidMembership is RaidMembership.Active or RaidMembership.Spare)
         {
             menu.Items.Add(new MenuItem { Header = "Mark as Faulty", Tag = "faulty" });
         }
 
-        // Set as Spare
         if (array.SupportsSpare &&
             disk.RaidMembership == RaidMembership.Active)
         {
             menu.Items.Add(new MenuItem { Header = "Set as Spare", Tag = "spare" });
         }
 
-        // Convert Spare → Active
         if (array.SupportsSpare &&
             disk.RaidMembership == RaidMembership.Spare)
         {
             menu.Items.Add(new MenuItem { Header = "Convert Spare to Active", Tag = "convert_spare" });
         }
 
-        // Recover Faulty
         if (array.SupportsRecovery &&
             disk.RaidMembership == RaidMembership.Faulty)
         {
             menu.Items.Add(new MenuItem { Header = "Recover Faulty Disk", Tag = "recover_faulty" });
         }
 
-        // Remove from Array
         if (array.SupportsDiskRemoval &&
             disk.RaidMembership != RaidMembership.None)
         {
@@ -1181,7 +1242,6 @@ public partial class RaidView : UserControl
         foreach (var item in menu.Items.OfType<MenuItem>())
             item.Click += async (_, _) => await OnDiskMenuClick(array, disk, item.Tag?.ToString());
     }
-
 
     private Border BuildStatusDot(RaidDiskInfo disk)
     {
@@ -1542,18 +1602,14 @@ public partial class RaidView : UserControl
     {
         DebugConsole.WriteLine("[RAIDVIEW] Attached → Auto-refresh iniciado");
         StartProgressAutoRefresh();
-        
     }
 
     private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
     {
         DebugConsole.WriteLine("[RAIDVIEW] Detached → Auto-refresh detenido");
         StopProgressAutoRefresh();
-        
     }
 
-    
-    
     // ----------------- BOTONES Y ACCIONES RAID -----------------
 
     private async void OnAssembleArraysClicked(object? sender, RoutedEventArgs e)
@@ -1660,6 +1716,7 @@ public partial class RaidView : UserControl
 
         return await dlg.ShowDialog<bool>(new Window());
     }
+
     private void LoadFakeData()
     {
         _arrays = new List<RaidArrayInfo>
@@ -1762,12 +1819,10 @@ public partial class RaidView : UserControl
             }
         };
 
+        _selectedArray = _arrays.FirstOrDefault();
         BuildUI();
     }
 
-    
-   
-   
     private async void OnCreateArrayClicked(object? sender, RoutedEventArgs e)
     {
         var parent = GetWindow();
@@ -1841,11 +1896,6 @@ public partial class RaidView : UserControl
 
         await LoadRaidAsync(true);
     }
-    
-    
-
-    
-    
 
     private void CreateFakeArray(CreateArrayResult result)
     {
@@ -1865,6 +1915,7 @@ public partial class RaidView : UserControl
         };
 
         _arrays.Add(fakeArray);
+        _selectedArray = fakeArray;
         BuildUI();
     }
 
@@ -1891,41 +1942,6 @@ public partial class RaidView : UserControl
         };
     }
 
-    
-    private async Task<bool> CreateRealArray(CreateArrayResult result)
-    {
-        var service = RaidService.Instance;
-
-        try
-        {
-            // Ejecutar mdadm en segundo plano
-            var ok = await Task.Run(() =>
-                service.CreateArray(result.Level, result.Disks, result.FriendlyName)
-            );
-
-            if (!ok)
-            {
-                DebugConsole.WriteLine("[REAL] ERROR: mdadm no pudo crear el array.");
-                return false;
-            }
-
-            DebugConsole.WriteLine("[REAL] Array creado correctamente. Cargando RAID...");
-            await LoadRaidAsync(true);
-
-            return true;
-        }
-        catch (Exception ex)
-        {
-            DebugConsole.WriteLine("[REAL] EXCEPCIÓN al crear array:");
-            DebugConsole.WriteLine(ex.ToString());
-            return false;
-        }
-    }
-
-
-
-    
-
     private async void OnDeleteArrayClicked(object? sender, RoutedEventArgs e)
     {
         if (_selectedArray == null)
@@ -1948,7 +1964,8 @@ public partial class RaidView : UserControl
         if (IsFakeMode)
         {
             _arrays.Remove(array);
-            _selectedArray = null;
+            _selectedArray = _arrays.FirstOrDefault();
+            SyncSelectionButtons();
             BuildUI();
             return;
         }
@@ -1982,6 +1999,7 @@ public partial class RaidView : UserControl
 
         _arrays.Remove(array);
         _selectedArray = null;
+        SyncSelectionButtons();
 
         await LoadRaidAsync();
     }
@@ -1993,9 +2011,8 @@ public partial class RaidView : UserControl
 
     private async void OnRefreshArraysClicked(object? sender, RoutedEventArgs e)
     {
-        BtnDeleteArray.IsEnabled = false;
-        BtnConfigArrays.IsEnabled = false;
-        BtnInitialize.IsEnabled = false;
+        _selectedArray = null;
+        SyncSelectionButtons();
 
         await LoadRaidAsync();
     }
@@ -2011,77 +2028,71 @@ public partial class RaidView : UserControl
     }
 
     private async Task LoadRaidAsync(bool afterCreate = false)
-{
-    try
     {
-        if (IsFakeMode)
+        try
         {
-            LoadFakeData();
-
-            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktopFake)
-                (desktopFake.MainWindow as MainWindow)?.UpdateStatus("Fake RAID data loaded.");
-
-            return;
-        }
-
-        using (LoadingService.Show("Loading RAID arrays..."))
-        {
-            var (arrays, disks) = await Task.Run(async () =>
+            if (IsFakeMode)
             {
-                var service = RaidService.Instance;
+                LoadFakeData();
 
-                if (afterCreate)
-                    await Task.Delay(150);
+                if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktopFake)
+                    (desktopFake.MainWindow as MainWindow)?.UpdateStatus("Fake RAID data loaded.");
 
-                var arraysTask = service.GetArraysAsync();
-                var disksTask = service.GetAllDisksAsync();
+                return;
+            }
 
-                await Task.WhenAll(arraysTask, disksTask);
-
-                return (await arraysTask ?? new List<RaidArrayInfo>(),
-                    await disksTask ?? new List<RaidDiskInfo>());
-            });
-
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            using (LoadingService.Show("Loading RAID arrays..."))
             {
-                // ============================================================
-                //  ACTUALIZAR PERSISTENCIA DESPUÉS DE CARGAR LOS ARRAYS
-                // ============================================================
-                foreach (var arr in arrays)
-                    arr.PersistMount = RaidService.Instance.IsPersisted(arr);
-
-                // ============================================================
-                //  RESTO DE TU LÓGICA ORIGINAL (SIN CAMBIOS)
-                // ============================================================
-                SetArrays(arrays);
-                BuildUI();
-
-                if (afterCreate && arrays.Count > 0)
+                var (arrays, disks) = await Task.Run(async () =>
                 {
-                    var last = arrays.Last();
-                    last.IsExpanded = true;
-                }
+                    var service = RaidService.Instance;
 
-                if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-                    (desktop.MainWindow as MainWindow)?.UpdateStatus("RAID information refreshed.");
-            });
+                    if (afterCreate)
+                        await Task.Delay(150);
+
+                    var arraysTask = service.GetArraysAsync();
+                    var disksTask = service.GetAllDisksAsync();
+
+                    await Task.WhenAll(arraysTask, disksTask);
+
+                    return (await arraysTask ?? new List<RaidArrayInfo>(),
+                        await disksTask ?? new List<RaidDiskInfo>());
+                });
+
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    foreach (var arr in arrays)
+                        arr.PersistMount = RaidService.Instance.IsPersisted(arr);
+
+                    SetArrays(arrays);
+
+                    if (afterCreate && arrays.Count > 0)
+                    {
+                        var last = arrays.Last();
+                        last.IsExpanded = true;
+                        _selectedArray = last;
+                        SyncSelectionButtons();
+                    }
+
+                    BuildUI();
+
+                    if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                        (desktop.MainWindow as MainWindow)?.UpdateStatus("RAID information refreshed.");
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            LogService.Error("[RAIDVIEW] LoadRaidAsync() EXCEPTION:");
+            LogService.Error(ex.ToString());
+
+            NotificadorLinux.Enviar($"Error loading RAID information:\n{ex.Message}", 6000, "critical");
+            await ShowInfo("Error", $"Error loading RAID information:\n{ex.Message}");
+
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                (desktop.MainWindow as MainWindow)?.UpdateStatus("Error loading RAID information.");
         }
     }
-    catch (Exception ex)
-    {
-        LogService.Error("[RAIDVIEW] LoadRaidAsync() EXCEPTION:");
-        LogService.Error(ex.ToString());
-
-        NotificadorLinux.Enviar($"Error loading RAID information:\n{ex.Message}", 6000, "critical");
-        await ShowInfo("Error", $"Error loading RAID information:\n{ex.Message}");
-
-        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            (desktop.MainWindow as MainWindow)?.UpdateStatus("Error loading RAID information.");
-    }
-}
-
-    
-    
 
     private string GetStateIcon(RaidArrayState state)
     {
@@ -2103,302 +2114,293 @@ public partial class RaidView : UserControl
                 "avares://RAID-Util/Assets/Icons/array-caution.png"
         };
     }
- 
+
     private async void OnMoreMenuClick(RaidArrayInfo array, string? action)
-{
-    var service = RaidService.Instance;
-
-    if (array == null)
     {
-        await ShowConfirm("Error", "Array not found.");
-        return;
-    }
+        var service = RaidService.Instance;
 
-    var act = action?.Trim().ToLowerInvariant() ?? "";
-
-    bool isRaid0 = array.Level.Equals("raid0", StringComparison.OrdinalIgnoreCase);
-    bool isLinear = array.Level.Equals("linear", StringComparison.OrdinalIgnoreCase);
-
-    if ((isRaid0 || isLinear) && act is not ("stop" or "details" or "toggle_persist"))
-    {
-        await ShowConfirm("Error", "This RAID level does not support this action.");
-        return;
-    }
-
-    if (array.State == RaidArrayState.Failed && act != "details")
-    {
-        await ShowConfirm("Error", "This array is in FAILED state. Only details are available.");
-        return;
-    }
-
-    bool isMountedRO = false;
-
-    if (array.IsMounted && !string.IsNullOrWhiteSpace(array.MountPath))
-        isMountedRO = MountService.IsMountedReadOnly(array.MountPath);
-
-    try
-    {
-        switch (act)
+        if (array == null)
         {
-            // ============================================================
-            // NUEVA OPCIÓN: Persistencia de montaje (NO monta/desmonta)
-            // ============================================================
-            case "toggle_persist":
+            await ShowConfirm("Error", "Array not found.");
+            return;
+        }
+
+        var act = action?.Trim().ToLowerInvariant() ?? "";
+
+        bool isRaid0 = array.Level.Equals("raid0", StringComparison.OrdinalIgnoreCase);
+        bool isLinear = array.Level.Equals("linear", StringComparison.OrdinalIgnoreCase);
+
+        if ((isRaid0 || isLinear) && act is not ("stop" or "details" or "toggle_persist"))
+        {
+            await ShowConfirm("Error", "This RAID level does not support this action.");
+            return;
+        }
+
+        if (array.State == RaidArrayState.Failed && act != "details")
+        {
+            await ShowConfirm("Error", "This array is in FAILED state. Only details are available.");
+            return;
+        }
+
+        bool isMountedRO = false;
+
+        if (array.IsMounted && !string.IsNullOrWhiteSpace(array.MountPath))
+            isMountedRO = MountService.IsMountedReadOnly(array.MountPath);
+
+        try
+        {
+            switch (act)
             {
-                var parent = this.GetVisualRoot() as Window;
-
-                if (!array.PersistMount)
+                case "toggle_persist":
                 {
-                    using (LoadingService.Show("Persisting mount...", parent))
-                    {
-                        var ok = await service.PersistMountAsync(array);
+                    var parent = this.GetVisualRoot() as Window;
 
-                        if (!ok)
+                    if (!array.PersistMount)
+                    {
+                        using (LoadingService.Show("Persisting mount...", parent))
                         {
-                            NotificadorLinux.Enviar("Error persisting mount.", 6000, "critical");
-                        }
-                        else
-                        {
-                            array.PersistMount = true;
-                            NotificadorLinux.Enviar("Mount persisted.", 6000, "info");
-                            await RefreshArraysAsync();
+                            var ok = await service.PersistMountAsync(array);
+
+                            if (!ok)
+                            {
+                                NotificadorLinux.Enviar("Error persisting mount.", 6000, "critical");
+                            }
+                            else
+                            {
+                                array.PersistMount = true;
+                                NotificadorLinux.Enviar("Mount persisted.", 6000, "info");
+                                await RefreshArraysAsync();
+                            }
                         }
                     }
-                }
-                else
-                {
-                    using (LoadingService.Show("Removing persistent mount...", parent))
+                    else
                     {
-                        var ok = await service.RemovePersistMountAsync(array);
+                        using (LoadingService.Show("Removing persistent mount...", parent))
+                        {
+                            var ok = await service.RemovePersistMountAsync(array);
 
-                        if (!ok)
-                        {
-                            NotificadorLinux.Enviar("Error removing persistent mount.", 6000, "critical");
-                        }
-                        else
-                        {
-                            array.PersistMount = false;
-                            NotificadorLinux.Enviar("Persistent mount removed.", 6000, "info");
-                            await RefreshArraysAsync();
+                            if (!ok)
+                            {
+                                NotificadorLinux.Enviar("Error removing persistent mount.", 6000, "critical");
+                            }
+                            else
+                            {
+                                array.PersistMount = false;
+                                NotificadorLinux.Enviar("Persistent mount removed.", 6000, "info");
+                                await RefreshArraysAsync();
+                            }
                         }
                     }
+
+                    break;
                 }
 
-                break;
-            }
+                case "resync":
+                    if (!array.SupportsRepair)
+                    {
+                        await ShowConfirm("Error", "This RAID level does not support resync.");
+                        return;
+                    }
 
-           // ============================================================
+                    if (array.IsOperationActive)
+                    {
+                        await ShowConfirm("Info", "This array is already running an operation.");
+                        return;
+                    }
 
-            case "resync":
-                if (!array.SupportsRepair)
+                    if (isMountedRO)
+                    {
+                        await ShowConfirm("Error", "Array is mounted read-only. Cannot start resync.");
+                        return;
+                    }
+
+                    array.State = RaidArrayState.Resync;
+                    array.RebuildProgress = 0;
+                    array.RebuildETA = "N/A";
+                    UpdateArrayCardProgress(array);
+
+                    await service.StartArrayResyncAsync(array.Name);
+
+                    var ownerrs = this.GetVisualRoot() as Window;
+                    var dlgrb = new RebuildDialog(array.Name);
+
+                    if (ownerrs != null)
+                        await dlgrb.ShowDialog(ownerrs);
+                    else
+                        await dlgrb.ShowDialog(new Window());
+
+                    break;
+
+                case "check":
+                    if (!array.SupportsCheck)
+                    {
+                        await ShowConfirm("Error", "This RAID level does not support consistency checks.");
+                        return;
+                    }
+
+                    if (!array.IsMounted)
+                    {
+                        await ShowConfirm("Error", "Array must be mounted to perform a check.");
+                        return;
+                    }
+
+                    if (array.IsOperationActive)
+                    {
+                        await ShowConfirm("Error", "Cannot check while another operation is in progress.");
+                        return;
+                    }
+
+                    array.State = RaidArrayState.Resync;
+                    array.RebuildProgress = 0;
+                    array.RebuildETA = "N/A";
+                    UpdateArrayCardProgress(array);
+
+                    await service.ForceArrayCheckAsync(array.Name);
+                    await ShowConfirm("Success", "Check started.");
+                    break;
+
+                case "repair":
+                    if (!array.SupportsRepair)
+                    {
+                        await ShowConfirm("Error", "This RAID level does not support repair.");
+                        return;
+                    }
+
+                    if (!array.IsDegraded)
+                    {
+                        await ShowConfirm("Error", "Repair is only available for degraded arrays.");
+                        return;
+                    }
+
+                    if (!array.Disks.Any(d => d.RaidMembership == RaidMembership.Spare))
+                    {
+                        await ShowConfirm("Error", "No spare disk available for repair.");
+                        return;
+                    }
+
+                    if (array.IsOperationActive)
+                    {
+                        await ShowConfirm("Error", "Cannot repair while another operation is in progress.");
+                        return;
+                    }
+
+                    array.State = RaidArrayState.Rebuilding;
+                    array.RebuildProgress = 0;
+                    array.RebuildETA = "N/A";
+                    UpdateArrayCardProgress(array);
+
+                    await service.ForceArrayRepairAsync(array.Name);
+                    await ShowConfirm("Success", "Repair started.");
+                    break;
+
+                case "stop":
                 {
-                    await ShowConfirm("Error", "This RAID level does not support resync.");
-                    return;
-                }
+                    var (ok, msg) = await service.StopArraySafeAsync(array.Name);
 
-                if (array.IsOperationActive)
-                {
-                    await ShowConfirm("Info", "This array is already running an operation.");
-                    return;
-                }
+                    if (!ok)
+                    {
+                        NotificadorLinux.Enviar($"Error stopping array:\n{msg}", 6000, "critical");
+                        await ShowConfirm("Error", msg);
+                        return;
+                    }
 
-                if (isMountedRO)
-                {
-                    await ShowConfirm("Error", "Array is mounted read-only. Cannot start resync.");
-                    return;
-                }
-
-                array.State = RaidArrayState.Resync;
-                array.RebuildProgress = 0;
-                array.RebuildETA = "N/A";
-                UpdateArrayCardProgress(array);
-
-                await service.StartArrayResyncAsync(array.Name);
-
-                var ownerrs = this.GetVisualRoot() as Window;
-                var dlgrb = new RebuildDialog(array.Name);
-
-                if (ownerrs != null)
-                    await dlgrb.ShowDialog(ownerrs);
-                else
-                    await dlgrb.ShowDialog(new Window());
-
-                break;
-
-            case "check":
-                if (!array.SupportsCheck)
-                {
-                    await ShowConfirm("Error", "This RAID level does not support consistency checks.");
-                    return;
-                }
-
-                if (!array.IsMounted)
-                {
-                    await ShowConfirm("Error", "Array must be mounted to perform a check.");
-                    return;
-                }
-
-                if (array.IsOperationActive)
-                {
-                    await ShowConfirm("Error", "Cannot check while another operation is in progress.");
-                    return;
-                }
-
-                array.State = RaidArrayState.Resync;
-                array.RebuildProgress = 0;
-                array.RebuildETA = "N/A";
-                UpdateArrayCardProgress(array);
-
-                await service.ForceArrayCheckAsync(array.Name);
-                await ShowConfirm("Success", "Check started.");
-                break;
-
-            case "repair":
-                if (!array.SupportsRepair)
-                {
-                    await ShowConfirm("Error", "This RAID level does not support repair.");
-                    return;
-                }
-
-                if (!array.IsDegraded)
-                {
-                    await ShowConfirm("Error", "Repair is only available for degraded arrays.");
-                    return;
-                }
-
-                if (!array.Disks.Any(d => d.RaidMembership == RaidMembership.Spare))
-                {
-                    await ShowConfirm("Error", "No spare disk available for repair.");
-                    return;
-                }
-
-                if (array.IsOperationActive)
-                {
-                    await ShowConfirm("Error", "Cannot repair while another operation is in progress.");
-                    return;
-                }
-
-                array.State = RaidArrayState.Rebuilding;
-                array.RebuildProgress = 0;
-                array.RebuildETA = "N/A";
-                UpdateArrayCardProgress(array);
-
-                await service.ForceArrayRepairAsync(array.Name);
-                await ShowConfirm("Success", "Repair started.");
-                break;
-
-            case "stop":
-            {
-                var (ok, msg) = await service.StopArraySafeAsync(array.Name);
-
-                if (!ok)
-                {
-                    NotificadorLinux.Enviar($"Error stopping array:\n{msg}", 6000, "critical");
-                    await ShowConfirm("Error", msg);
-                    return;
-                }
-
-                await ShowConfirm("Success", msg);
-                await LoadRaidAsync();
-                break;
-            }
-
-            case "add_disk":
-                await AddDiskToArrayUI(array);
-                break;
-
-            case "details":
-            {
-                var detail = await service.GetArrayDetailsAsync(array.Name);
-
-                var dlg = new ConsoleDialog($"Array Details — {array.Name}", detail);
-                var owner1 = this.GetVisualRoot() as Window;
-
-                if (owner1 != null)
-                    await dlg.ShowDialog(owner1);
-                else
-                    await dlg.ShowDialog(new Window());
-
-                break;
-            }
-
-            case "reshape":
-                if (!ArrayOperationsService.CanExpand(array))
-                {
-                    await ShowConfirm("Not allowed", "This array cannot be expanded.");
-                    return;
-                }
-
-                int active = array.Disks.Count(d => d.RaidMembership == RaidMembership.Active);
-                int spares = array.Disks.Count(d => d.RaidMembership == RaidMembership.Spare);
-                int newCount = active + spares;
-
-                if (newCount <= active)
-                {
-                    await ShowConfirm("Not allowed", "No spare disks are available to expand this array.");
-                    return;
-                }
-
-                bool confirm = await ShowConfirm(
-                    "Expand RAID Array",
-                    $"Expand array {array.Name} from {active} to {newCount} devices?\n" +
-                    "This will start a RAID reshape."
-                );
-
-                if (!confirm)
-                    return;
-
-                array.State = RaidArrayState.Reshaping;
-                array.Operation = "reshape";
-                array.RebuildProgress = 0;
-                array.RebuildETA = "Starting...";
-                array.RebuildSpeed = "N/A";
-                UpdateArrayCardProgress(array);
-
-                var owner = this.GetVisualRoot() as Window;
-                OperationResult op;
-
-                using (LoadingService.Show("Starting RAID reshape...", owner))
-                {
-                    op = await ArrayOperationsService.StartGrowAsync(array, newCount);
-                }
-
-                if (!op.Success)
-                {
-                    await ShowInfo("Reshape failed", op.Message);
+                    await ShowConfirm("Success", msg);
                     await LoadRaidAsync();
                     break;
                 }
 
-                NotificadorLinux.Enviar($"Reshape started on {array.Name}", 6000, "info");
-                await LoadRaidAsync();
+                case "add_disk":
+                    await AddDiskToArrayUI(array);
+                    break;
 
-                // El reshape puede tardar horas: no bloquear la UI. Al terminar
-                // se redimensiona el filesystem y se refresca la vista.
-                _ = Task.Run(async () =>
+                case "details":
                 {
-                    var completed = await ArrayOperationsService.CompleteGrowAsync(array);
-                    await Dispatcher.UIThread.InvokeAsync(async () =>
-                    {
-                        NotificadorLinux.Enviar(completed.Message, 8000, "info");
-                        await RefreshArraysQuietAsync();
-                    });
-                });
-                break;
+                    var detail = await service.GetArrayDetailsAsync(array.Name);
 
-            default:
-                await ShowConfirm("Error", $"Unknown action '{action}'.");
-                break;
+                    var dlg = new ConsoleDialog($"Array Details — {array.Name}", detail);
+                    var owner1 = this.GetVisualRoot() as Window;
+
+                    if (owner1 != null)
+                        await dlg.ShowDialog(owner1);
+                    else
+                        await dlg.ShowDialog(new Window());
+
+                    break;
+                }
+
+                case "reshape":
+                    if (!ArrayOperationsService.CanExpand(array))
+                    {
+                        await ShowConfirm("Not allowed", "This array cannot be expanded.");
+                        return;
+                    }
+
+                    int active = array.Disks.Count(d => d.RaidMembership == RaidMembership.Active);
+                    int spares = array.Disks.Count(d => d.RaidMembership == RaidMembership.Spare);
+                    int newCount = active + spares;
+
+                    if (newCount <= active)
+                    {
+                        await ShowConfirm("Not allowed", "No spare disks are available to expand this array.");
+                        return;
+                    }
+
+                    bool confirm = await ShowConfirm(
+                        "Expand RAID Array",
+                        $"Expand array {array.Name} from {active} to {newCount} devices?\n" +
+                        "This will start a RAID reshape."
+                    );
+
+                    if (!confirm)
+                        return;
+
+                    array.State = RaidArrayState.Reshaping;
+                    array.Operation = "reshape";
+                    array.RebuildProgress = 0;
+                    array.RebuildETA = "Starting...";
+                    array.RebuildSpeed = "N/A";
+                    UpdateArrayCardProgress(array);
+
+                    var owner = this.GetVisualRoot() as Window;
+                    OperationResult op;
+
+                    using (LoadingService.Show("Starting RAID reshape...", owner))
+                    {
+                        op = await ArrayOperationsService.StartGrowAsync(array, newCount);
+                    }
+
+                    if (!op.Success)
+                    {
+                        await ShowInfo("Reshape failed", op.Message);
+                        await LoadRaidAsync();
+                        break;
+                    }
+
+                    NotificadorLinux.Enviar($"Reshape started on {array.Name}", 6000, "info");
+                    await LoadRaidAsync();
+
+                    _ = Task.Run(async () =>
+                    {
+                        var completed = await ArrayOperationsService.CompleteGrowAsync(array);
+                        await Dispatcher.UIThread.InvokeAsync(async () =>
+                        {
+                            NotificadorLinux.Enviar(completed.Message, 8000, "info");
+                            await RefreshArraysQuietAsync();
+                        });
+                    });
+                    break;
+
+                default:
+                    await ShowConfirm("Error", $"Unknown action '{action}'.");
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            NotificadorLinux.Enviar($"Array action error:\n{ex.Message}", 6000, "critical");
+            await ShowInfo("Error", $"Array action failed:\n{ex.Message}");
         }
     }
-    catch (Exception ex)
-    {
-        NotificadorLinux.Enviar($"Array action error:\n{ex.Message}", 6000, "critical");
-        await ShowInfo("Error", $"Array action failed:\n{ex.Message}");
-    }
-}
-
-   
 
     private async Task RemoveDiskFromArrayUI(RaidArrayInfo array, string diskName)
     {
@@ -2465,22 +2467,6 @@ public partial class RaidView : UserControl
         }
     }
 
-    private List<RaidDiskInfo> GetDisksForArray(RaidArrayInfo array, List<RaidDiskInfo> allDisks)
-    {
-        if (array == null)
-            return new List<RaidDiskInfo>();
-
-        var baseName = array.BaseName;
-
-        var disks = allDisks
-            .Where(d =>
-                d.ArrayName != null &&
-                d.ArrayName.Equals(baseName, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        return disks;
-    }
-
     private async Task AddDiskToArrayUI(RaidArrayInfo array)
     {
         var service = RaidService.Instance;
@@ -2536,6 +2522,4 @@ public partial class RaidView : UserControl
 
         await LoadRaidAsync();
     }
-
 }
-//Este esta bien asi
