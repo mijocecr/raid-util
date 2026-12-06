@@ -16,6 +16,13 @@ The goal of the project is to offer a **safe, intuitive, and reliable** utility 
 
 ---
 
+## Manuals
+
+- [User manual (English, PDF)](docs/RAID-Util-Manual-EN.pdf)
+- [Manual de uso (Español, PDF)](docs/RAID-Util-Manual.pdf)
+
+---
+
 ## Purpose
 
 Managing RAID arrays with `mdadm` can be powerful but also error‑prone, especially when dealing with multiple disks, degraded arrays, metadata cleanup, or system‑level operations.  
