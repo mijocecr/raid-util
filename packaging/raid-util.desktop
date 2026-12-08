@@ -1,11 +1,12 @@
-#!/usr/bin/env xdg-open
 [Desktop Entry]
 Name=RAID Util
-Comment=A simple and modern GUI for managing RAID.
+GenericName=RAID Manager
+Comment=Manage Linux software RAID arrays with mdadm
 Exec=raid-util
 Icon=raid-util
 StartupWMClass=RAID-Util
 Terminal=false
 Type=Application
-Categories=Utility;
+Categories=System;
+Keywords=raid;mdadm;disk;storage;array;smart;
 

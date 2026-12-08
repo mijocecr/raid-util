@@ -7,6 +7,11 @@
 
 # RAID‑Util
 
+[![Release](https://img.shields.io/github/v/release/mijocecr/raid-util?label=release)](https://github.com/mijocecr/raid-util/releases/latest)
+[![AUR](https://img.shields.io/aur/version/raid-util-bin?label=AUR)](https://aur.archlinux.org/packages/raid-util-bin)
+[![CI](https://github.com/mijocecr/raid-util/actions/workflows/ci.yml/badge.svg)](https://github.com/mijocecr/raid-util/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/mijocecr/raid-util)](LICENSE.txt)
+
 RAID -> (Redundant Array of Independent Disks)
 
 RAID‑Util is a graphical application designed to simplify the management, monitoring, and maintenance of Linux software RAID arrays (`mdadm`).  
@@ -38,6 +43,8 @@ RAID‑Util presents these capabilities through a structured interface that emph
 - Add, remove, re‑add, and repair disks  
 - Trigger resync, reshape, and consistency checks  
 - Real‑time monitoring of array state, progress, and events  
+- Detect stopped arrays from `mdadm` metadata and show their member disks  
+- Warn before assembling when a stopped array has lost member disks  
 - Safe handling of degraded or recovering arrays  
 
 

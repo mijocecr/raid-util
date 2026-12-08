@@ -9,9 +9,6 @@
     Height="580"
     MinWidth="500"
     MinHeight="580"
-    MaxWidth="500"
-    MaxHeight="580"
-    CanResize="False"
     Title="raid-util"
     Background="{DynamicResource BMWBackgroundBrush}"
     Foreground="{DynamicResource BMWTextBrush}">
