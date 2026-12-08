@@ -91,7 +91,7 @@ public class CreateArrayDialog : Window
         }
         else
         {
-            DebugConsole.WriteLine("[UI] JBOD (Linear) ocultado: el kernel no soporta linear.");
+            DebugConsole.WriteLine("[UI] JBOD (Linear) hidden: the kernel does not support linear.");
         }
 
         _levelSelector = new ComboBox

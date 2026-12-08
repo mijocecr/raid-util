@@ -35,8 +35,8 @@ public static class ToolLocator
     {
         return Resolve(name)
                ?? throw new InvalidOperationException(
-                   $"La herramienta requerida '{name}' no está disponible en PATH. " +
-                   "Instala el paquete correspondiente para tu distribución.");
+                   $"Required tool '{name}' is not available in PATH. " +
+                   "Install the corresponding package for your distribution.");
     }
 
     /// <summary>

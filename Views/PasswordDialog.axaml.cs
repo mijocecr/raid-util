@@ -13,7 +13,7 @@ namespace RAID_Util.Views
 
         public PasswordDialog()
         {
-            LogService.Debug("[PWD_DIALOG] Inicializando diálogo de contraseña.");
+            LogService.Debug("[PWD_DIALOG] Initializing password dialog.");
 
             InitializeComponent();
             this.WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -24,7 +24,7 @@ namespace RAID_Util.Views
 
                 if (_closeApp)
                 {
-                    LogService.Info("[PWD_DIALOG] Cerrando aplicación por cierre del diálogo.");
+                    LogService.Info("[PWD_DIALOG] Closing application because the dialog was closed.");
 
                     var lifetime = Avalonia.Application.Current?.ApplicationLifetime
                         as IClassicDesktopStyleApplicationLifetime;
@@ -40,12 +40,12 @@ namespace RAID_Util.Views
 
             if (string.IsNullOrWhiteSpace(pass))
             {
-                LogService.Debug("[PWD_DIALOG] Contraseña vacía, mostrando error.");
+                LogService.Debug("[PWD_DIALOG] Empty password, showing error.");
                 ShowError("Password cannot be empty.");
                 return;
             }
 
-            LogService.Info("[PWD_DIALOG] Contraseña aceptada por el usuario.");
+            LogService.Info("[PWD_DIALOG] Password accepted by the user.");
 
             _closeApp = false;
             Close(pass);
@@ -53,14 +53,14 @@ namespace RAID_Util.Views
 
         private void OnCancel(object? sender, RoutedEventArgs e)
         {
-            LogService.Info("[PWD_DIALOG] Cancelado por el usuario. Cerrando aplicación.");
+            LogService.Info("[PWD_DIALOG] Cancelled by the user. Closing application.");
             _closeApp = true;
             Close(null);
         }
 
         private void OnClose(object? sender, RoutedEventArgs e)
         {
-            LogService.Info("[PWD_DIALOG] Botón Close pulsado. Cerrando aplicación.");
+            LogService.Info("[PWD_DIALOG] Close button pressed. Closing application.");
             _closeApp = true;
             Close(null);
         }
@@ -69,19 +69,19 @@ namespace RAID_Util.Views
         {
             if (e.Key == Key.Enter)
             {
-                LogService.Debug("[PWD_DIALOG] Enter presionado → aceptar.");
+                LogService.Debug("[PWD_DIALOG] Enter pressed → accept.");
                 OnAccept(sender, e);
             }
             else if (e.Key == Key.Escape)
             {
-                LogService.Debug("[PWD_DIALOG] Escape presionado → cancelar.");
+                LogService.Debug("[PWD_DIALOG] Escape pressed → cancel.");
                 OnCancel(sender, e);
             }
         }
 
         private void ShowError(string message)
         {
-            LogService.Debug($"[PWD_DIALOG] Error mostrado: {message}");
+            LogService.Debug($"[PWD_DIALOG] Error shown: {message}");
 
             ErrorText.Text = message;
             ErrorText.IsVisible = true;

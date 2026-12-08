@@ -29,7 +29,7 @@ public partial class LoadingDialog : Window
         if (_messageBlock is not null)
             _messageBlock.Text = message;
         else
-            LogService.Warn("[LOADING] MessageText no encontrado en LoadingDialog.axaml");
+            LogService.Warn("[LOADING] MessageText not found in LoadingDialog.axaml");
 
         // Evitar cierre accidental
         this.KeyDown += (_, e) => e.Handled = true;

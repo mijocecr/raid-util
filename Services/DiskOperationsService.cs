@@ -22,10 +22,10 @@ public static class DiskOperationsService
             return OperationResult.Fail(validation);
 
         if (!ToolLocator.IsAvailable("mdadm"))
-            return OperationResult.Fail("mdadm no está disponible en este sistema.");
+            return OperationResult.Fail("mdadm is not available on this system.");
 
         if (!SafeDiskGuard.CanModifyDevice(diskName, SafeDiskOperation.Wipe))
-            return OperationResult.Fail($"Operación bloqueada por SafeDiskGuard para /dev/{diskName}.");
+            return OperationResult.Fail($"Operation blocked by SafeDiskGuard for /dev/{diskName}.");
 
         var device = $"/dev/{diskName}";
         var steps = new List<(string Tool, string[] Arguments, bool Required)>
@@ -40,7 +40,7 @@ public static class DiskOperationsService
         {
             if (!ToolLocator.IsAvailable(tool))
             {
-                failures.Add($"{tool}: no disponible");
+                failures.Add($"{tool}: not available");
                 continue;
             }
 
@@ -80,7 +80,7 @@ public static class DiskOperationsService
         await SystemIntegrationService.SettleDevicesAsync(cancellationToken).ConfigureAwait(false);
 
         if (failures.Count > 0 && steps.Any(s => s.Required && failures.Any(f => f.StartsWith(s.Tool, StringComparison.Ordinal))))
-            return OperationResult.Fail($"No se pudo limpiar {device}: {string.Join("; ", failures)}");
+            return OperationResult.Fail($"Could not clean {device}: {string.Join("; ", failures)}");
 
         var message = failures.Count == 0
             ? $"Disk {device} has been thoroughly wiped and cleaned."
@@ -106,10 +106,10 @@ public static class DiskOperationsService
             return OperationResult.Fail(validation);
 
         if (!ToolLocator.IsAvailable("parted"))
-            return OperationResult.Fail("parted no está disponible en este sistema.");
+            return OperationResult.Fail("parted is not available on this system.");
 
         if (!SafeDiskGuard.CanModifyDevice(diskName, SafeDiskOperation.Wipe))
-            return OperationResult.Fail($"Operación bloqueada por SafeDiskGuard para /dev/{diskName}.");
+            return OperationResult.Fail($"Operation blocked by SafeDiskGuard for /dev/{diskName}.");
 
         var device = $"/dev/{diskName}";
         var partition = InputValidation.PartitionPath(diskName, 1);
@@ -124,13 +124,13 @@ public static class DiskOperationsService
         var labelResult = await ShellHelper.RunRootAsync(
             "parted", new[] { "-s", device, "mklabel", "gpt" }, cancellationToken).ConfigureAwait(false);
         if (!labelResult.Success)
-            return OperationResult.Fail($"No se pudo crear la tabla GPT: {labelResult.Stderr.Trim()}");
+            return OperationResult.Fail($"Could not create the GPT table: {labelResult.Stderr.Trim()}");
 
         var partResult = await ShellHelper.RunRootAsync(
             "parted", new[] { "-s", device, "mkpart", "primary", "0%", "100%" }, cancellationToken)
             .ConfigureAwait(false);
         if (!partResult.Success)
-            return OperationResult.Fail($"No se pudo crear la partición: {partResult.Stderr.Trim()}");
+            return OperationResult.Fail($"Could not create the partition: {partResult.Stderr.Trim()}");
 
         if (ToolLocator.IsAvailable("partprobe"))
             await ShellHelper.RunRootAsync("partprobe", new[] { device }, cancellationToken).ConfigureAwait(false);
@@ -140,19 +140,19 @@ public static class DiskOperationsService
             await Task.Delay(200, cancellationToken).ConfigureAwait(false);
 
         if (!File.Exists(partition))
-            return OperationResult.Fail($"La partición {partition} no apareció.");
+            return OperationResult.Fail($"Partition {partition} did not appear.");
 
         var format = await ShellHelper.RunRootAsync(mkfs.Tool, mkfs.Arguments, cancellationToken)
             .ConfigureAwait(false);
         if (!format.Success)
-            return OperationResult.Fail($"Falló el formateo: {format.Stderr.Trim()}");
+            return OperationResult.Fail($"Formatting failed: {format.Stderr.Trim()}");
 
         await ShellHelper.RunRootAsync("mkdir", new[] { "-p", mountPoint }, cancellationToken)
             .ConfigureAwait(false);
 
         MountService.Unmount(mountPoint);
         if (!MountService.Mount(partition, mountPoint, "defaults", "775"))
-            return OperationResult.Fail($"No se pudo montar {partition} en {mountPoint}.");
+            return OperationResult.Fail($"Could not mount {partition} at {mountPoint}.");
 
         return OperationResult.Ok(
             $"Disk initialized and mounted at {mountPoint}.\n\nFS: {fileSystem}\nLabel: {label}\nMount: {mountPoint}");

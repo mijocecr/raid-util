@@ -19,27 +19,27 @@ public static class InputValidation
     public static string? ValidateLabel(string? label, bool allowEmpty = true)
     {
         if (string.IsNullOrWhiteSpace(label))
-            return allowEmpty ? null : "La etiqueta no puede estar vacía.";
+            return allowEmpty ? null : "Label cannot be empty.";
 
         return LabelPattern.IsMatch(label)
             ? null
-            : "La etiqueta solo puede contener letras, números, guiones, guiones bajos y puntos (máx. 16 caracteres).";
+            : "Label may only contain letters, numbers, hyphens, underscores, and dots (max. 16 characters).";
     }
 
     public static string? ValidateDeviceName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
-            return "El nombre de dispositivo no puede estar vacío.";
+            return "Device name cannot be empty.";
 
         return DeviceNamePattern.IsMatch(name)
             ? null
-            : "Nombre de dispositivo no válido.";
+            : "Invalid device name.";
     }
 
     public static string? ValidateDevicePath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !path.StartsWith("/dev/", StringComparison.Ordinal))
-            return "La ruta del dispositivo debe empezar por /dev/.";
+            return "Device path must start with /dev/.";
 
         return ValidateDeviceName(path[5..]);
     }
@@ -50,16 +50,16 @@ public static class InputValidation
     public static string? ValidateMountPoint(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
-            return "El punto de montaje no puede estar vacío.";
+            return "Mount point cannot be empty.";
 
         if (!path.StartsWith('/'))
-            return "El punto de montaje debe ser una ruta absoluta.";
+            return "Mount point must be an absolute path.";
 
         if (path.Contains(' ') || path.Contains('\t') || path.Contains('\n'))
-            return "El punto de montaje no puede contener espacios.";
+            return "Mount point cannot contain spaces.";
 
         if (path.Contains("$") || path.Contains('`') || path.Contains('"') || path.Contains('\''))
-            return "El punto de montaje contiene caracteres no permitidos.";
+            return "Mount point contains disallowed characters.";
 
         return null;
     }

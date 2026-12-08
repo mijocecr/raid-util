@@ -81,7 +81,7 @@ public class RaidService
         }
         catch (Exception ex)
         {
-            LogService.Debug($"[RAID] No se pudo leer /proc/mdstat: {ex.Message}");
+            LogService.Debug($"[RAID] Could not read /proc/mdstat: {ex.Message}");
         }
 
         return Task.FromResult(disks);
@@ -98,20 +98,20 @@ public class RaidService
         if (!await EnsureArraySafeForModification(arrayName))
             return false;
 
-        NotificadorLinux.Enviar($"Preparando para añadir {diskName} a {arrayName}…");
+        NotificadorLinux.Enviar($"Preparing to add {diskName} to {arrayName}…");
 
         LogService.Info($"[RAID] AddDiskToArray START → array={arrayName}, disk={diskName}");
 
 
-        NotificadorLinux.Enviar("Esperando a que mdadm esté libre…");
+        NotificadorLinux.Enviar("Waiting for mdadm to become available…");
 
         if (!await WaitForMdadmIdleAsync())
         {
-            NotificadorLinux.Enviar("mdadm está ocupado. Operación cancelada.", 5000, "critical");
+            NotificadorLinux.Enviar("mdadm is busy. Operation cancelled.", 5000, "critical");
             return false;
         }
 
-        NotificadorLinux.Enviar("Validando array…");
+        NotificadorLinux.Enviar("Validating array…");
 
         var arrays = await GetArraysAsync();
         var array = arrays.FirstOrDefault(a =>
@@ -121,7 +121,7 @@ public class RaidService
 
         if (array == null)
         {
-            NotificadorLinux.Enviar($"Array {arrayName} no encontrado.", 5000, "critical");
+            NotificadorLinux.Enviar($"Array {arrayName} not found.", 5000, "critical");
             return false;
         }
 
@@ -129,11 +129,11 @@ public class RaidService
 
         if (array.Disks.Any(d => d.Name == diskName))
         {
-            NotificadorLinux.Enviar($"El disco {diskName} ya pertenece al array.", 5000, "critical");
+            NotificadorLinux.Enviar($"Disk {diskName} already belongs to the array.", 5000, "critical");
             return false;
         }
 
-        NotificadorLinux.Enviar("Validando disco…");
+        NotificadorLinux.Enviar("Validating disk…");
 
         var errors = await ValidateDiskForRaidAsync(diskName);
         if (errors.Count > 0)
@@ -141,11 +141,11 @@ public class RaidService
             foreach (var e in errors)
                 LogService.Error("[VALIDATION] " + e);
 
-            NotificadorLinux.Enviar("El disco no es válido para RAID.", 5000, "critical");
+            NotificadorLinux.Enviar("The disk is not valid for RAID.", 5000, "critical");
             return false;
         }
 
-        NotificadorLinux.Enviar($"Añadiendo /dev/{diskName} al array…");
+        NotificadorLinux.Enviar($"Adding /dev/{diskName} to the array…");
 
         var result = ShellHelper.RunRoot(
             ToolLocator.ResolveOrThrow("mdadm"),
@@ -153,11 +153,11 @@ public class RaidService
 
         if (result.ExitCode != 0)
         {
-            NotificadorLinux.Enviar("Error al añadir el disco al array.", 5000, "critical");
+            NotificadorLinux.Enviar("Error adding the disk to the array.", 5000, "critical");
             return false;
         }
 
-        NotificadorLinux.Enviar("Finalizando operación…");
+        NotificadorLinux.Enviar("Finishing operation…");
 
         ShellHelper.RunRoot(ToolLocator.ResolveOrThrow("udevadm"), "settle");
         await WaitForMdadmIdleAsync();
@@ -166,20 +166,20 @@ public class RaidService
         PersistArrayToMdadmConf();
         await SystemIntegrationService.RefreshInitramfsAsync();
 
-        NotificadorLinux.Enviar("Esperando a que el array esté healthy…");
+        NotificadorLinux.Enviar("Waiting for the array to become healthy…");
 
         var healthy = await WaitForArrayHealthy(arrayName);
 
         if (!healthy)
-            NotificadorLinux.Enviar("El disco fue añadido, pero el array sigue degradado.", 5000, "warning");
+            NotificadorLinux.Enviar("The disk was added, but the array is still degraded.", 5000, "warning");
         else
-            NotificadorLinux.Enviar($"Disco {diskName} añadido correctamente a {arrayName}.");
+            NotificadorLinux.Enviar($"Disk {diskName} added successfully to {arrayName}.");
 
         return true;
     }
     catch (Exception ex)
     {
-        NotificadorLinux.Enviar("Error inesperado al añadir el disco.", 5000, "critical");
+        NotificadorLinux.Enviar("Unexpected error while adding the disk.", 5000, "critical");
         LogService.Error(ex.ToString());
         return false;
     }
@@ -312,9 +312,10 @@ public class RaidService
     
 
 
-public async Task<List<RaidArrayInfo>> GetArraysAsync()
+public async Task<List<RaidArrayInfo>> GetArraysAsync(bool includeStopped = false)
 {
     var arrays = new List<RaidArrayInfo>();
+    var activeUuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     if (!Credentials.AllowRaidCalls)
     {
@@ -331,7 +332,7 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
     var mdadm = ToolLocator.Resolve("mdadm");
     if (mdadm is null)
     {
-        LogService.Error("[RAID] mdadm no encontrado.");
+        LogService.Error("[RAID] mdadm not found.");
         return arrays;
     }
 
@@ -345,7 +346,7 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
     }
     catch (Exception ex)
     {
-        LogService.Debug($"[RAID] No se pudo leer /proc/mdstat: {ex.Message}");
+        LogService.Debug($"[RAID] Could not read /proc/mdstat: {ex.Message}");
     }
 
     var scanResult = await ShellHelper.RunRootAsync(mdadm, new[] { "--detail", "--scan" });
@@ -376,7 +377,7 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
             detail.Contains("cannot open") ||
             detail.Contains("not enough devices"))
         {
-            LogService.Info($"[RAID] Array detenido detectado: {arrayPath}");
+            LogService.Info($"[RAID] Stopped array detected: {arrayPath}");
 
             var uuidToken = tokens.FirstOrDefault(t => t.StartsWith("UUID="));
             if (uuidToken != null)
@@ -386,7 +387,7 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
 
                 if (devices.Count > 0)
                 {
-                    LogService.Info($"[RAID] Reconstruyendo detalle desde metadata: {string.Join(", ", devices)}");
+                    LogService.Info($"[RAID] Rebuilding detail from metadata: {string.Join(", ", devices)}");
                     detail = BuildSyntheticDetail(arrayPath, devices);
                 }
             }
@@ -394,7 +395,7 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
 
         if (string.IsNullOrWhiteSpace(detail))
         {
-            LogService.Error($"[RAID] Ignorando array inválido: {arrayPath}");
+            LogService.Error($"[RAID] Ignoring invalid array: {arrayPath}");
             continue;
         }
 
@@ -404,6 +405,13 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
 
         if (state == RaidArrayState.Failed)
             continue;
+
+        // Solo se marcan como "activos" los UUID que sí tienen detalle real.
+        // Los arrays detenidos (state inactive → Failed) se dejan fuera para que
+        // AppendStoppedArraysAsync los detecte desde la metadata de sus discos.
+        var activeUuidToken = tokens.FirstOrDefault(t => t.StartsWith("UUID=", StringComparison.OrdinalIgnoreCase));
+        if (activeUuidToken != null)
+            activeUuids.Add(activeUuidToken["UUID=".Length..].Trim());
 
         var info = new RaidArrayInfo
         {
@@ -515,6 +523,12 @@ public async Task<List<RaidArrayInfo>> GetArraysAsync()
 
         arrays.Add(info);
     }
+
+    // ============================================================
+    // 5.5) Arrays detenidos detectados desde metadata
+    // ============================================================
+    if (includeStopped)
+        await AppendStoppedArraysAsync(arrays, activeUuids);
 
     // ============================================================
     // 6) Fallback /proc/mdstat
@@ -722,109 +736,198 @@ private RaidArrayState ParseArrayStateEnum(string detail, string? mdstat = null)
 
 
 
-public async Task<bool> AutoAssemble()
+public bool AutoAssemble()
+{
+    return AutoAssembleDetailedAsync().GetAwaiter().GetResult().Ok;
+}
+
+/// <summary>
+/// Ensambla los arrays detenidos que estén completos. Los que han perdido
+/// discos se omiten y se informa al usuario en vez de fallar de forma genérica.
+/// </summary>
+public async Task<(bool Ok, string Message)> AutoAssembleDetailedAsync()
 {
     DebugConsole.WriteLine("========== AUTOASSEMBLE START ==========");
 
     try
     {
-        // 1) Examinar todos los discos y particiones desde sysfs (portable:
-        // incluye nvme, mmcblk, virtio-blk, etc., a diferencia de /dev/sd*).
-        var candidates = new List<string>();
-        if (Directory.Exists("/sys/block"))
+        var activeUuids = await GetActiveArrayUuidsAsync();
+        var stopped = await RaidMetadataScanner.ScanAsync(activeUuids);
+
+        var assembled = new List<string>();
+        var skipped = new List<string>();
+        var failed = new List<string>();
+
+        foreach (var array in stopped)
         {
-            foreach (var block in Directory.GetDirectories("/sys/block"))
+            DebugConsole.WriteLine(
+                $"[AA] {array.Name}: {array.FoundDevices}/{array.ExpectedDevices} disks, " +
+                $"{array.MissingDevices} missing");
+
+            if (array.IsIncomplete)
             {
-                var name = Path.GetFileName(block);
-                if (name.StartsWith("loop", StringComparison.Ordinal) ||
-                    name.StartsWith("dm-", StringComparison.Ordinal) ||
-                    name.StartsWith("md", StringComparison.Ordinal) ||
-                    name.StartsWith("sr", StringComparison.Ordinal))
-                    continue;
-
-                var devicePath = $"/dev/{name}";
-                if (File.Exists(devicePath))
-                    candidates.Add(devicePath);
-
-                foreach (var partition in Directory.GetDirectories(block))
-                {
-                    var partName = Path.GetFileName(partition);
-                    if (!partName.StartsWith(name, StringComparison.Ordinal))
-                        continue;
-
-                    var partPath = $"/dev/{partName}";
-                    if (File.Exists(partPath))
-                        candidates.Add(partPath);
-                }
+                skipped.Add(
+                    $"{array.Name}: {array.MissingDevices} of {array.ExpectedDevices} disks missing " +
+                    $"({array.FoundDevices} present)");
+                continue;
             }
-        }
 
-        candidates = candidates.Distinct(StringComparer.Ordinal).ToList();
-
-        DebugConsole.WriteLine("[AA] Discos/particiones detectados:");
-        foreach (var c in candidates)
-            DebugConsole.WriteLine("   " + c);
-
-        // 2) Leer metadata y agrupar por UUID
-        var groups = new Dictionary<string, List<string>>();
-
-        foreach (var dev in candidates)
-        {
-            var ex = ShellHelper.RunRoot(ToolLocator.ResolveOrThrow("mdadm"), "--examine", dev);
-            if (ex.ExitCode != 0)
-                continue;
-
-            var mUuid = Regex.Match(ex.Stdout, @"Array UUID\s*:\s*([0-9a-fA-F:]+)");
-            if (!mUuid.Success)
-                continue;
-
-            string uuid = mUuid.Groups[1].Value;
-
-            DebugConsole.WriteLine($"[AA] {dev} → UUID={uuid}");
-
-            if (!groups.ContainsKey(uuid))
-                groups[uuid] = new List<string>();
-
-            groups[uuid].Add(dev);
-        }
-
-        // 3) Ensamblar cada grupo usando GetNextFreeMdName()
-        foreach (var kv in groups)
-        {
-            string uuid = kv.Key;
-            var devs = kv.Value;
-
-            DebugConsole.WriteLine($"[AA] Intentando ensamblar UUID={uuid}");
-            DebugConsole.WriteLine($"[AA] Discos: {string.Join(", ", devs)}");
-
-            // Obtener nombre libre: md0, md1, md2...
-            string mdName = GetNextFreeMdName();   // ⭐ TU FUNCIÓN OFICIAL
-            string mdPath = "/dev/" + mdName;
-
-            DebugConsole.WriteLine($"[AA] Nombre asignado por GetNextFreeMdName(): {mdName}");
+            var mdName = GetNextFreeMdName();
+            var mdPath = "/dev/" + mdName;
 
             var assembleArgs = new List<string> { "--assemble", mdPath };
-            assembleArgs.AddRange(devs);
-            var result = ShellHelper.RunRoot(ToolLocator.ResolveOrThrow("mdadm"), assembleArgs.ToArray());
+            assembleArgs.AddRange(array.Members.Select(m => m.Device));
 
-            DebugConsole.WriteLine("[AA] EXIT=" + result.ExitCode);
-            DebugConsole.WriteLine("[AA] STDOUT:\n" + result.Stdout);
-            DebugConsole.WriteLine("[AA] STDERR:\n" + result.Stderr);
+            DebugConsole.WriteLine(
+                $"[AA] Assembling {array.Name}: mdadm {string.Join(" ", assembleArgs)}");
 
-            if (!result.Success)
-                return false;
+            var result = await ShellHelper.RunRootAsync(
+                ToolLocator.ResolveOrThrow("mdadm"), assembleArgs.ToArray());
+
+            if (result.Success)
+            {
+                assembled.Add($"{array.Name} → {mdPath}");
+            }
+            else
+            {
+                failed.Add($"{array.Name}: {SummarizeError(result.Stderr)}");
+            }
         }
 
         await SystemIntegrationService.SettleDevicesAsync();
 
+        var messages = new List<string>();
+
+        if (assembled.Count > 0)
+            messages.Add("Assembled: " + string.Join(", ", assembled));
+
+        if (skipped.Count > 0)
+            messages.Add("Skipped because disks are missing:\n  " + string.Join("\n  ", skipped));
+
+        if (failed.Count > 0)
+            messages.Add("Could not assemble:\n  " + string.Join("\n  ", failed));
+
+        if (messages.Count == 0)
+        {
+            messages.Add(stopped.Count == 0
+                ? "No stopped arrays were found."
+                : "All stopped arrays are already active.");
+        }
+
         DebugConsole.WriteLine("========== AUTOASSEMBLE END ==========");
-        return true;
+        return (failed.Count == 0, string.Join("\n\n", messages));
     }
     catch (Exception ex)
     {
         DebugConsole.WriteLine("========== AUTOASSEMBLE EXCEPTION ==========");
         DebugConsole.WriteLine(ex.ToString());
-        return false;
+        return (false, $"Unexpected error while assembling arrays: {ex.Message}");
+    }
+}
+
+private static async Task<HashSet<string>> GetActiveArrayUuidsAsync()
+{
+    var uuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    var mdadm = ToolLocator.Resolve("mdadm");
+    if (mdadm is null)
+        return uuids;
+
+    var scan = await ShellHelper.RunRootAsync(mdadm, new[] { "--detail", "--scan" });
+    if (!scan.Success)
+        return uuids;
+
+    foreach (var raw in scan.Stdout.Split('\n'))
+    {
+        var line = raw.Trim();
+        if (!line.StartsWith("ARRAY", StringComparison.Ordinal))
+            continue;
+
+        var match = Regex.Match(line, @"UUID=(\S+)", RegexOptions.IgnoreCase);
+        if (match.Success)
+            uuids.Add(match.Groups[1].Value);
+    }
+
+    return uuids;
+}
+
+private static string SummarizeError(string stderr)
+{
+    var text = (stderr ?? "").Trim();
+    if (text.Length == 0)
+        return "mdadm reported an error.";
+
+    var firstLine = text.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
+    return string.IsNullOrWhiteSpace(firstLine) ? text : firstLine;
+}
+
+private async Task AppendStoppedArraysAsync(
+    List<RaidArrayInfo> arrays, HashSet<string> activeUuids)
+{
+    List<StoppedRaidArray> stopped;
+
+    try
+    {
+        stopped = await RaidMetadataScanner.ScanAsync(activeUuids);
+    }
+    catch (Exception ex)
+    {
+        LogService.Warn($"[RAID] Could not scan stopped arrays: {ex.Message}");
+        return;
+    }
+
+    foreach (var array in stopped)
+    {
+        // Evitar duplicados si mdadm.conf todavía conserva una entrada.
+        if (arrays.Any(a =>
+                a.Name.Equals(array.Name, StringComparison.OrdinalIgnoreCase) ||
+                a.Path.Equals(array.Path, StringComparison.OrdinalIgnoreCase)))
+            continue;
+
+        var info = new RaidArrayInfo
+        {
+            Name = array.Name,
+            Path = array.Path,
+            Level = array.Level,
+            State = RaidArrayState.Inactive,
+            StateIcon = array.IsIncomplete
+                ? "avares://RAID-Util/Assets/Icons/array-error.png"
+                : "avares://RAID-Util/Assets/Icons/array-readonly.png",
+            Disks = new List<RaidDiskInfo>(),
+            TotalSize = array.TotalSize,
+            UsableSize = array.TotalSize,
+            ParitySize = "N/A",
+            AverageTemp = 0,
+            DiskSummary = $"{array.FoundDevices}/{array.ExpectedDevices} disks",
+            Uptime = "Stopped",
+            IsStopped = true,
+            ExpectedDeviceCount = array.ExpectedDevices,
+            MissingDeviceCount = array.MissingDevices,
+            ArrayStateMap = array.ArrayState
+        };
+
+        foreach (var member in array.Members)
+        {
+            var diskInfo = await GetDiskInfo(member.Device);
+
+            if (info.Disks.Any(d =>
+                    d.Name.Equals(diskInfo.Name, StringComparison.OrdinalIgnoreCase)))
+                continue;
+
+            diskInfo.ArrayName = array.Name;
+            diskInfo.Role = string.IsNullOrWhiteSpace(member.DeviceRole)
+                ? "stopped"
+                : member.DeviceRole;
+            diskInfo.RaidMembership =
+                member.DeviceRole.Contains("spare", StringComparison.OrdinalIgnoreCase)
+                    ? RaidMembership.Spare
+                    : RaidMembership.Active;
+            diskInfo.State = "Stopped";
+
+            info.Disks.Add(diskInfo);
+        }
+
+        arrays.Add(info);
     }
 }
 
@@ -878,7 +981,7 @@ public async Task<bool> AutoAssemble()
 
         var mountPath = MountOptionsService.EffectiveArrayMountPoint(arrayName, cfg.MountPoint);
 
-        DebugConsole.WriteLine($"[RAID] Inicializando {devPath} con FS={fsType}, label='{label}', mount={mountPath}");
+        DebugConsole.WriteLine($"[RAID] Initializing {devPath} with FS={fsType}, label='{label}', mount={mountPath}");
 
         var mountList = await ShellHelper.RunRootAsync(
             ToolLocator.ResolveOrThrow("mount"), Array.Empty<string>());
@@ -887,12 +990,12 @@ public async Task<bool> AutoAssemble()
                 .FirstOrDefault() == devPath);
         if (isMounted)
         {
-            DebugConsole.WriteLine($"[RAID] {devPath} está montado. Desmontando...");
+            DebugConsole.WriteLine($"[RAID] {devPath} is mounted. Unmounting...");
 
             var umount = ShellHelper.RunRoot(ToolLocator.ResolveOrThrow("umount"), "-f", devPath);
             if (umount.ExitCode != 0)
             {
-                DebugConsole.WriteLine($"[RAID] ERROR desmontando: {umount.Stderr}");
+                DebugConsole.WriteLine($"[RAID] ERROR unmounting: {umount.Stderr}");
                 return false;
             }
 
@@ -902,7 +1005,7 @@ public async Task<bool> AutoAssemble()
 
         if (!File.Exists(devPath))
         {
-            DebugConsole.WriteLine($"[RAID] ERROR: {devPath} no existe.");
+            DebugConsole.WriteLine($"[RAID] ERROR: {devPath} does not exist.");
             return false;
         }
 
@@ -911,7 +1014,7 @@ public async Task<bool> AutoAssemble()
         var mkfs = ShellHelper.RunRoot(mkfsTool, mkfsArgs);
         if (mkfs.ExitCode != 0)
         {
-            DebugConsole.WriteLine($"[RAID] ERROR formateando: {mkfs.Stderr}");
+            DebugConsole.WriteLine($"[RAID] ERROR formatting: {mkfs.Stderr}");
             return false;
         }
 
@@ -952,7 +1055,7 @@ public async Task<bool> AutoAssemble()
                 ToolLocator.ResolveOrThrow("mount"), new[] { "-o", mountOpts, devPath, mountPath });
             if (mount.ExitCode != 0)
             {
-                DebugConsole.WriteLine($"[RAID] ERROR montando: {mount.Stderr}");
+                DebugConsole.WriteLine($"[RAID] ERROR mounting: {mount.Stderr}");
                 return false;
             }
 
@@ -983,7 +1086,7 @@ public async Task<bool> AutoAssemble()
     }
     catch (Exception ex)
     {
-        DebugConsole.WriteLine($"[RAID] ERROR en InitializeArrayAsync: {ex}");
+        DebugConsole.WriteLine($"[RAID] ERROR in InitializeArrayAsync: {ex}");
         return false;
     }
 }
@@ -1485,17 +1588,17 @@ public async Task<bool> AutoAssemble()
 
 public bool CreateArray(string level, List<RaidDiskInfo> disks, string? friendlyName = null)
 {
-    LogService.Info($"[CREATE] >>> Iniciando CreateArray(level={level}, disks={disks.Count}, friendlyName={friendlyName})");
+    LogService.Info($"[CREATE] >>> Starting CreateArray(level={level}, disks={disks.Count}, friendlyName={friendlyName})");
 
     try
     {
         // 1) Guard de discos: sistema, montados, con datos o ya en RAID
         foreach (var d in disks)
         {
-            LogService.Info($"[CREATE] Revisando disco: {d.Name}, IsSystemDisk={d.IsSystemDisk}");
+            LogService.Info($"[CREATE] Checking disk: {d.Name}, IsSystemDisk={d.IsSystemDisk}");
             if (!SafeDiskGuard.CanModify(d, SafeDiskOperation.Modify))
             {
-                LogService.Error($"[CREATE] ERROR: /dev/{d.Name} bloqueado por SafeDiskGuard.");
+                LogService.Error($"[CREATE] ERROR: /dev/{d.Name} blocked by SafeDiskGuard.");
                 return false;
             }
         }
@@ -1503,7 +1606,7 @@ public bool CreateArray(string level, List<RaidDiskInfo> disks, string? friendly
         // 2) Validar discos uno por uno
         foreach (var d in disks)
         {
-            LogService.Info($"[CREATE] Validando disco: {d.Name}");
+            LogService.Info($"[CREATE] Validating disk: {d.Name}");
             var errors = ValidateDiskForRaidAsync(d.Name).Result;
 
             if (errors.Count > 0)
@@ -1516,18 +1619,18 @@ public bool CreateArray(string level, List<RaidDiskInfo> disks, string? friendly
         }
 
         // 3) Esperar a que mdadm esté libre
-        LogService.Info("[CREATE] Esperando a que mdadm esté libre...");
+        LogService.Info("[CREATE] Waiting for mdadm to become available...");
         if (!WaitForMdadmIdleAsync().Result)
         {
-            LogService.Error("[CREATE] mdadm está ocupado. Operación cancelada.");
+            LogService.Error("[CREATE] mdadm is busy. Operation cancelled.");
             return false;
         }
 
         // 4) Limpiar superblocks ANTES de crear
-        LogService.Info("[CREATE] Limpiando superblocks...");
+        LogService.Info("[CREATE] Clearing superblocks...");
         foreach (var d in disks)
         {
-            LogService.Info($"[CREATE] Zero-superblock en /dev/{d.Name}");
+            LogService.Info($"[CREATE] Zero-superblock on /dev/{d.Name}");
             ShellHelper.RunRoot(
                 ToolLocator.ResolveOrThrow("mdadm"), "--zero-superblock",
                 InputValidation.NormalizeDevicePath(d.Name));
@@ -1538,7 +1641,7 @@ public bool CreateArray(string level, List<RaidDiskInfo> disks, string? friendly
         var arrayPath = $"/dev/{mdName}";
         LastCreatedMdName = mdName;
 
-        LogService.Info($"[CREATE] Nombre asignado al array: {mdName}");
+        LogService.Info($"[CREATE] Name assigned to the array: {mdName}");
 
         // 6) Normalizar nivel RAID
         var mdadmLevel = level.ToLower() switch
@@ -1549,27 +1652,27 @@ public bool CreateArray(string level, List<RaidDiskInfo> disks, string? friendly
             _ => level.Replace("RAID", "").Trim()
         };
 
-        LogService.Info($"[CREATE] Nivel normalizado: {mdadmLevel}");
+        LogService.Info($"[CREATE] Normalized level: {mdadmLevel}");
 
         // 7) Lista de dispositivos (argv, no una cadena con espacios)
         var devices = disks
             .Select(d => InputValidation.NormalizeDevicePath(d.Name))
             .ToArray();
-        LogService.Info($"[CREATE] Discos: {string.Join(" ", devices)}");
+        LogService.Info($"[CREATE] Disks: {string.Join(" ", devices)}");
 
         // 8) Nombre amigable
         var nameForMdadm = string.IsNullOrWhiteSpace(friendlyName)
             ? mdName
             : friendlyName.Trim();
 
-        LogService.Info($"[CREATE] FriendlyName final: {nameForMdadm}");
+        LogService.Info($"[CREATE] Final friendly name: {nameForMdadm}");
 
         // 9) Construir argumentos mdadm (create)
         var isLinear = mdadmLevel == "linear";
         if (isLinear)
-            LogService.Info("[CREATE] Usando metadata=0.90 para linear");
+            LogService.Info("[CREATE] Using metadata=0.90 for linear");
         else
-            LogService.Info("[CREATE] Usando metadata=1.2 para RAID normal");
+            LogService.Info("[CREATE] Using metadata=1.2 for normal RAID");
 
         var createArgs = new List<string>
         {
@@ -1587,7 +1690,7 @@ public bool CreateArray(string level, List<RaidDiskInfo> disks, string? friendly
             createArgs.Add("--run");
         }
 
-        LogService.Info($"[CREATE] Ejecutando: mdadm {string.Join(" ", createArgs)}");
+        LogService.Info($"[CREATE] Running: mdadm {string.Join(" ", createArgs)}");
 
         var mdadmTool = ToolLocator.ResolveOrThrow("mdadm");
         var result = ShellHelper.RunRoot(mdadmTool, createArgs.ToArray());
@@ -1600,24 +1703,24 @@ public bool CreateArray(string level, List<RaidDiskInfo> disks, string? friendly
 
         if (result.ExitCode != 0)
         {
-            LogService.Error("[CREATE] mdadm falló.");
+            LogService.Error("[CREATE] mdadm failed.");
             return false;
         }
 
         // 10) Esperar a que udev termine
-        LogService.Info("[CREATE] Ejecutando udevadm settle...");
+        LogService.Info("[CREATE] Running udevadm settle...");
         ShellHelper.RunRoot(ToolLocator.ResolveOrThrow("udevadm"), "settle");
 
         // 11) Si es linear y el dispositivo no existe, intentar ensamblar
         if (mdadmLevel == "linear" && !File.Exists(arrayPath))
         {
-            LogService.Info($"[CREATE] {arrayPath} NO existe tras create. Intentando assemble...");
+            LogService.Info($"[CREATE] {arrayPath} does NOT exist after create. Trying assemble...");
 
             var assembleArgs = new List<string> { "--assemble", arrayPath };
             assembleArgs.AddRange(devices);
             assembleArgs.Add("--run");
 
-            LogService.Info($"[CREATE] Ejecutando assemble: mdadm {string.Join(" ", assembleArgs)}");
+            LogService.Info($"[CREATE] Running assemble: mdadm {string.Join(" ", assembleArgs)}");
             var assembleResult = ShellHelper.RunRoot(mdadmTool, assembleArgs.ToArray());
 
             LogService.Info($"[CREATE] assemble exit code: {assembleResult.ExitCode}");
@@ -1628,7 +1731,7 @@ public bool CreateArray(string level, List<RaidDiskInfo> disks, string? friendly
 
             if (assembleResult.ExitCode != 0)
             {
-                LogService.Error("[CREATE] mdadm --assemble falló.");
+                LogService.Error("[CREATE] mdadm --assemble failed.");
                 return false;
             }
 
@@ -1636,29 +1739,29 @@ public bool CreateArray(string level, List<RaidDiskInfo> disks, string? friendly
         }
 
         // 12) Verificación final
-        LogService.Info($"[CREATE] Verificando existencia de {arrayPath}...");
+        LogService.Info($"[CREATE] Checking that {arrayPath} exists...");
         if (!File.Exists(arrayPath))
         {
-            LogService.Error($"[CREATE] ERROR: {arrayPath} NO existe tras create/assemble.");
+            LogService.Error($"[CREATE] ERROR: {arrayPath} does NOT exist after create/assemble.");
             return false;
         }
 
-        LogService.Info($"[CREATE] {arrayPath} existe correctamente.");
+        LogService.Info($"[CREATE] {arrayPath} exists correctly.");
 
         // 13) Persistir configuración
-        LogService.Info("[CREATE] Persistiendo configuración en mdadm.conf...");
+        LogService.Info("[CREATE] Persisting configuration to mdadm.conf...");
         PersistArrayToMdadmConf();
 
         // 14) Regenerar initramfs con la herramienta disponible en esta distro
-        LogService.Info("[CREATE] Regenerando initramfs según la distro...");
+        LogService.Info("[CREATE] Regenerating initramfs for this distribution...");
         SystemIntegrationService.RefreshInitramfsAsync().GetAwaiter().GetResult();
 
-        LogService.Info($"[CREATE] Array creado correctamente → {arrayPath}");
+        LogService.Info($"[CREATE] Array created successfully → {arrayPath}");
         return true;
     }
     catch (Exception ex)
     {
-        LogService.Error("[CREATE] EXCEPCIÓN:");
+        LogService.Error("[CREATE] EXCEPTION:");
         LogService.Error(ex.ToString());
         return false;
     }
@@ -1696,7 +1799,7 @@ public bool KernelSupportsLinear()
                 return md;
         }
 
-        throw new Exception("No hay dispositivos mdX libres disponibles.");
+        throw new Exception("No free mdX devices are available.");
     }
 
     public static string NormalizeDev(string name)
@@ -1992,7 +2095,7 @@ public bool KernelSupportsLinear()
 
     if (arrayInfo == null)
     {
-        LogService.Error($"[CHECK] Array '{arrayName}' no encontrado.");
+        LogService.Error($"[CHECK] Array '{arrayName}' not found.");
         return false;
     }
 
@@ -2003,21 +2106,21 @@ public bool KernelSupportsLinear()
     // RAID0 → NO soporta check
     if (arrayInfo.Level == "raid0")
     {
-        LogService.Error("[CHECK] RAID0 no soporta verificación (--action=check).");
+        LogService.Error("[CHECK] RAID0 does not support verification (--action=check).");
         return false;
     }
 
     // Si está en resync/recovery/reshape → NO permitir
     if (arrayInfo.IsOperationActive)
     {
-        LogService.Error("[CHECK] El array tiene una operación en curso. No se puede ejecutar check.");
+        LogService.Error("[CHECK] The array has an operation in progress. Cannot run check.");
         return false;
     }
 
     // Si está degradado → check no es apropiado
     if (arrayInfo.IsDegraded)
     {
-        LogService.Error("[CHECK] El array está degradado. Use reparación en lugar de check.");
+        LogService.Error("[CHECK] The array is degraded. Use repair instead of check.");
         return false;
     }
 
@@ -2029,11 +2132,11 @@ public bool KernelSupportsLinear()
 
     if (result.ExitCode != 0)
     {
-        LogService.Error($"[CHECK] Error ejecutando check: {result.Stderr}");
+        LogService.Error($"[CHECK] Error running check: {result.Stderr}");
         return false;
     }
 
-    LogService.Info("[CHECK] Verificación iniciada correctamente.");
+    LogService.Info("[CHECK] Verification started successfully.");
     return true;
 }
 
@@ -2070,7 +2173,7 @@ public bool KernelSupportsLinear()
 
     if (arrayInfo == null)
     {
-        LogService.Error($"[REPAIR] Array '{arrayName}' no encontrado.");
+        LogService.Error($"[REPAIR] Array '{arrayName}' not found.");
         return false;
     }
 
@@ -2081,14 +2184,14 @@ public bool KernelSupportsLinear()
     // RAID0 → NO se puede reparar
     if (arrayInfo.Level == "raid0")
     {
-        LogService.Error("[REPAIR] RAID0 no soporta reparación.");
+        LogService.Error("[REPAIR] RAID0 does not support repair.");
         return false;
     }
 
     // Si no está degradado → no hay nada que reparar
     if (!arrayInfo.IsDegraded)
     {
-        LogService.Debug("[REPAIR] El array no está degradado. No se requiere reparación.");
+        LogService.Debug("[REPAIR] The array is not degraded. No repair is required.");
         return true;
     }
 
@@ -2100,13 +2203,13 @@ public bool KernelSupportsLinear()
 
     if (faulty.Count == 0)
     {
-        LogService.Error("[REPAIR] No hay discos faulty para reparar.");
+        LogService.Error("[REPAIR] There are no faulty disks to repair.");
         return false;
     }
 
     if (spare.Count == 0)
     {
-        LogService.Error("[REPAIR] No hay discos spare disponibles para la reparación.");
+        LogService.Error("[REPAIR] There are no spare disks available for repair.");
         return false;
     }
 
@@ -2140,11 +2243,11 @@ public bool KernelSupportsLinear()
 
     if (addResult.ExitCode != 0)
     {
-        LogService.Error($"[REPAIR] Error añadiendo spare: {addResult.Stderr}");
+        LogService.Error($"[REPAIR] Error adding spare: {addResult.Stderr}");
         return false;
     }
 
-    LogService.Info("[REPAIR] Reparación iniciada. mdadm comenzará el proceso de recovery.");
+    LogService.Info("[REPAIR] Repair started. mdadm will begin the recovery process.");
 
     return true;
 }
@@ -2264,14 +2367,14 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
 
         if (!scan.Success || string.IsNullOrWhiteSpace(stdout))
         {
-            LogService.Error("[MDADM] No se pudo obtener la salida de mdadm --detail --scan.");
+            LogService.Error("[MDADM] Could not get the output of mdadm --detail --scan.");
             return false;
         }
 
         var confPath = MdadmConf.ResolvePath();
         var confDir = Path.GetDirectoryName(confPath);
 
-        LogService.Info($"[MDADM] Usando {confPath}");
+        LogService.Info($"[MDADM] Using {confPath}");
 
         string? existing = null;
 
@@ -2282,7 +2385,7 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
         }
         catch (Exception ex)
         {
-            LogService.Warn($"[MDADM] No se pudo leer {confPath}; se regenerará: {ex.Message}");
+            LogService.Warn($"[MDADM] Could not read {confPath}; it will be regenerated: {ex.Message}");
         }
 
         var tempFile = Path.Combine(Path.GetTempPath(), "mdadm.conf.new");
@@ -2294,8 +2397,8 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
 
             if (mkdir.ExitCode != 0)
             {
-                LogService.Error("[MDADM] No se pudo crear el directorio de mdadm.conf:");
-                LogService.Error(mkdir.Stderr ?? "stderr vacío");
+                LogService.Error("[MDADM] Could not create the mdadm.conf directory:");
+                LogService.Error(mkdir.Stderr ?? "empty stderr");
                 return false;
             }
         }
@@ -2317,18 +2420,18 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
 
         if (copy.ExitCode != 0)
         {
-            LogService.Error("[MDADM] Error al escribir en mdadm.conf:");
-            LogService.Error(copy.Stderr ?? "stderr vacío");
+            LogService.Error("[MDADM] Error writing to mdadm.conf:");
+            LogService.Error(copy.Stderr ?? "empty stderr");
             return false;
         }
 
-        LogService.Info("[MDADM] mdadm.conf actualizado correctamente");
+        LogService.Info("[MDADM] mdadm.conf updated successfully");
         LogService.Info("========== MDADM PERSIST END (OK) ==========");
         return true;
     }
     catch (Exception ex)
     {
-        LogService.Error("[MDADM] EXCEPCIÓN:");
+        LogService.Error("[MDADM] EXCEPTION:");
         LogService.Error(ex.ToString());
         LogService.Info("========== MDADM PERSIST END (EXCEPTION) ==========");
         return false;
@@ -2353,12 +2456,12 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
                 FstabService.RemoveEntry($"UUID={uuid}");
         }
 
-        LogService.Info("[FSTAB] Entrada eliminada correctamente.");
+        LogService.Info("[FSTAB] Entry removed successfully.");
         return true;
     }
     catch (Exception ex)
     {
-        LogService.Error("[FSTAB] EXCEPCIÓN:");
+        LogService.Error("[FSTAB] EXCEPTION:");
         LogService.Error(ex.ToString());
         return false;
     }
@@ -2387,7 +2490,7 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
     // ⭐ Si el array NO existe como dispositivo → está detenido → es SEGURO adoptarlo
     if (!File.Exists(devPath))
     {
-        DebugConsole.WriteLine($"[SAFE] {devPath} no existe → array detenido → permitido.");
+        DebugConsole.WriteLine($"[SAFE] {devPath} does not exist → array stopped → allowed.");
         return true;
     }
 
@@ -2446,7 +2549,7 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
             var currentPath = InputValidation.NormalizeDevicePath(currentName);
 
             // 1) Obtener detalle del array actual
-            DebugConsole.WriteLine($"[ADOPT] Ejecutando: mdadm --detail {currentPath}");
+            DebugConsole.WriteLine($"[ADOPT] Running: mdadm --detail {currentPath}");
 
             var detail = ShellHelper.RunRoot(mdadmTool, "--detail", currentPath);
 
@@ -2456,7 +2559,7 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
 
             if (detail.ExitCode != 0)
             {
-                DebugConsole.WriteLine("[ADOPT] ERROR: mdadm --detail falló → no existe el array.");
+                DebugConsole.WriteLine("[ADOPT] ERROR: mdadm --detail failed → the array does not exist.");
                 return false;
             }
 
@@ -2464,12 +2567,12 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
             bool isActive = detail.Stdout.Contains("Active Devices :");
 
             if (isClean || isActive)
-                DebugConsole.WriteLine("[ADOPT] Array está CLEAN/ACTIVE → permitido si NO está montado.");
+                DebugConsole.WriteLine("[ADOPT] Array is CLEAN/ACTIVE → allowed if NOT mounted.");
             else
-                DebugConsole.WriteLine("[ADOPT] Array no está CLEAN/ACTIVE → igualmente permitido si no está montado.");
+                DebugConsole.WriteLine("[ADOPT] Array is not CLEAN/ACTIVE → still allowed if not mounted.");
 
             // 3) Normalizar dispositivos
-            DebugConsole.WriteLine("[ADOPT] Normalizando dispositivos…");
+            DebugConsole.WriteLine("[ADOPT] Normalizing devices…");
 
             var normalized = devices
                 .Where(d => !string.IsNullOrWhiteSpace(d))
@@ -2489,12 +2592,12 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
 
             if (normalized.Count == 0)
             {
-                DebugConsole.WriteLine("[ADOPT] ERROR: No hay dispositivos válidos.");
+                DebugConsole.WriteLine("[ADOPT] ERROR: No valid devices.");
                 return false;
             }
 
             // 4) Detener array actual
-            DebugConsole.WriteLine($"[ADOPT] Ejecutando: mdadm --stop {currentPath}");
+            DebugConsole.WriteLine($"[ADOPT] Running: mdadm --stop {currentPath}");
 
             var stopResult = ShellHelper.RunRoot(mdadmTool, "--stop", currentPath);
 
@@ -2504,13 +2607,13 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
 
             if (stopResult.ExitCode != 0)
             {
-                DebugConsole.WriteLine("[ADOPT] ERROR: No se pudo detener el array.");
+                DebugConsole.WriteLine("[ADOPT] ERROR: Could not stop the array.");
                 return false;
             }
 
             // 5) Obtener nombre libre usando tu función oficial
             string freeName = GetNextFreeMdName();
-            DebugConsole.WriteLine($"[ADOPT] Nombre asignado por GetNextFreeMdName(): {freeName}");
+            DebugConsole.WriteLine($"[ADOPT] Name assigned by GetNextFreeMdName(): {freeName}");
 
             string mdPath = "/dev/" + freeName;
 
@@ -2518,7 +2621,7 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
             var assembleArgs = new List<string> { "--assemble", mdPath };
             assembleArgs.AddRange(normalized);
 
-            DebugConsole.WriteLine($"[ADOPT] Ejecutando: mdadm {string.Join(" ", assembleArgs)}");
+            DebugConsole.WriteLine($"[ADOPT] Running: mdadm {string.Join(" ", assembleArgs)}");
 
             var assembleResult = ShellHelper.RunRoot(mdadmTool, assembleArgs.ToArray());
 
@@ -2557,7 +2660,7 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
 
         if (uuidCmd.ExitCode != 0 || string.IsNullOrWhiteSpace(uuidCmd.Stdout))
         {
-            DebugConsole.WriteLine("ERROR: blkid no devolvió UUID válido.");
+            DebugConsole.WriteLine("ERROR: blkid did not return a valid UUID.");
             return false;
         }
 
@@ -2573,7 +2676,7 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
 
         if (fsCmd.ExitCode != 0 || string.IsNullOrWhiteSpace(fsCmd.Stdout))
         {
-            DebugConsole.WriteLine("ERROR: blkid no devolvió TYPE válido.");
+            DebugConsole.WriteLine("ERROR: blkid did not return a valid TYPE.");
             return false;
         }
 

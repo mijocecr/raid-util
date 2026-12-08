@@ -51,7 +51,7 @@ public static class MdadmService
     public static void SetResyncSpeed(int min, int max)
     {
         if (min < 0 || max < min)
-            throw new ArgumentOutOfRangeException(nameof(min), "Velocidades de resincronización no válidas.");
+            throw new ArgumentOutOfRangeException(nameof(min), "Invalid resync speeds.");
 
         // tee evita el intérprete y la redirección: el valor llega por stdin como
         // un argumento más del proceso, sin ">" ni comandos compuestos.
@@ -74,7 +74,7 @@ public static class MdadmService
         }
         catch (Exception ex)
         {
-            DebugConsole.WriteLine($"[MDADM] No se pudo leer /proc/mdstat: {ex.Message}");
+            DebugConsole.WriteLine($"[MDADM] Could not read /proc/mdstat: {ex.Message}");
             return string.Empty;
         }
     }

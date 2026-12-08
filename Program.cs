@@ -16,10 +16,10 @@ internal class Program
     {
         if (args.Any(a => a is "--help" or "-h"))
         {
-            Console.WriteLine("RAID-Util — gestor de RAID para Linux");
-            Console.WriteLine("  --cli   Fuerza la interfaz de terminal (útil en servidores headless)");
-            Console.WriteLine("  --gui   Fuerza la interfaz gráfica");
-            Console.WriteLine("  --help  Muestra esta ayuda");
+            Console.WriteLine("RAID-Util — RAID manager for Linux");
+            Console.WriteLine("  --cli   Force the terminal interface (useful on headless servers)");
+            Console.WriteLine("  --gui   Force the graphical interface");
+            Console.WriteLine("  --help  Show this help");
             return;
         }
 

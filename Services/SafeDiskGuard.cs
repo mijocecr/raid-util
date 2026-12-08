@@ -50,12 +50,12 @@ public static class SafeDiskGuard
         }
         catch (Exception ex)
         {
-            LogService.Warn($"[GUARD] No se pudo inspeccionar /dev/{name}: {ex.Message}");
+            LogService.Warn($"[GUARD] Could not inspect /dev/{name}: {ex.Message}");
         }
 
         if (disk is null)
         {
-            Deny($"No se pudo inspeccionar /dev/{name}; operación bloqueada por seguridad.", true);
+            Deny($"Could not inspect /dev/{name}; operation blocked for safety.", true);
             return false;
         }
 

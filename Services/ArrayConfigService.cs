@@ -49,7 +49,7 @@ public static class ArrayConfigService
 
             if (!File.Exists(path))
             {
-                LogService.Info($"[CFG] No existe config para {arrayName}, usando defaults.");
+                LogService.Info($"[CFG] No config exists for {arrayName}, using defaults.");
                 return new ArrayConfig();
             }
 
@@ -57,7 +57,7 @@ public static class ArrayConfigService
 
             if (string.IsNullOrWhiteSpace(json))
             {
-                LogService.Error($"[CFG] Archivo vacío: {path}");
+                LogService.Error($"[CFG] Empty file: {path}");
                 return new ArrayConfig();
             }
 
@@ -75,12 +75,12 @@ public static class ArrayConfigService
             cfg.ResyncPriority = Math.Clamp(cfg.ResyncPriority, 1, 200000);
             cfg.ResyncMaxSpeed = Math.Clamp(cfg.ResyncMaxSpeed, 100, 500000);
 
-            LogService.Debug($"[CFG] Config cargada correctamente: {path}");
+            LogService.Debug($"[CFG] Config loaded successfully: {path}");
             return cfg;
         }
         catch (Exception ex)
         {
-            LogService.Error($"[CFG] Error cargando config de {arrayName}: {ex}");
+            LogService.Error($"[CFG] Error loading config for {arrayName}: {ex}");
             return new ArrayConfig();
         }
     }
@@ -110,7 +110,7 @@ public static class ArrayConfigService
             {
                 var backup = path + ".bak";
                 ShellHelper.RunRoot("cp", path, backup);
-                LogService.Info($"[CFG] Backup creado: {backup}");
+                LogService.Info($"[CFG] Backup created: {backup}");
             }
 
             // Copiar con permisos root
@@ -120,11 +120,11 @@ public static class ArrayConfigService
             ShellHelper.RunRoot("chmod", "644", path);
             ShellHelper.RunRoot("chown", "root:root", path);
 
-            LogService.Info($"[CFG] Config guardada correctamente: {path}");
+            LogService.Info($"[CFG] Config saved successfully: {path}");
         }
         catch (Exception ex)
         {
-            LogService.Error($"[CFG] Error guardando config de {arrayName}: {ex}");
+            LogService.Error($"[CFG] Error saving config for {arrayName}: {ex}");
         }
     }
 }

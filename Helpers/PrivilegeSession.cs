@@ -75,7 +75,7 @@ public static class PrivilegeSession
             var tool = Tool.Value;
             var argv = arguments.ToArray();
             if (argv.Length == 0)
-                return new CommandResult(1, "", "No se especificó ningún comando root.");
+                return new CommandResult(1, "", "No root command was specified.");
 
             if (tool.Kind == PrivilegeToolKind.None)
                 return await CommandRunner.RunAsync(
@@ -110,7 +110,7 @@ public static class PrivilegeSession
     {
         var shell = ToolLocator.Resolve("bash")
                     ?? ToolLocator.Resolve("sh")
-                    ?? throw new InvalidOperationException("No se encontró bash ni sh en PATH.");
+                    ?? throw new InvalidOperationException("Neither bash nor sh was found in PATH.");
 
         return RunRootAsync(new[] { shell, "-c", CommandRewriter.Rewrite(command) }, cancellationToken, timeout);
     }
@@ -138,7 +138,7 @@ public static class PrivilegeSession
 
         var tool = Tool.Value;
         if (tool.Kind == PrivilegeToolKind.None)
-            throw new InvalidOperationException("Se requieren privilegios de root.");
+            throw new InvalidOperationException("Root privileges are required.");
 
         if (_validated && !forcePrompt)
             return;
@@ -164,16 +164,16 @@ public static class PrivilegeSession
 
         if (tool.Kind != PrivilegeToolKind.Sudo)
             throw new InvalidOperationException(
-                "sudo no está disponible. doas solo puede usarse con NOPASSWD para las " +
-                "herramientas de RAID: no acepta contraseña por stdin y un prompt " +
-                "interactivo bloquearía la GUI y la CLI. Configura doas con NOPASSWD o instala sudo.");
+                "sudo is not available. doas can only be used with NOPASSWD for RAID " +
+                "tools: it does not accept a password on stdin and an interactive prompt " +
+                "would block the GUI and CLI. Configure doas with NOPASSWD or install sudo.");
 
         var prompt = _passwordPrompt
                      ?? (() => Task.FromResult<string?>(Credentials.AdminPassword));
 
         var password = await prompt().ConfigureAwait(false);
         if (string.IsNullOrEmpty(password))
-            throw new InvalidOperationException("No se proporcionó la contraseña de sudo.");
+            throw new InvalidOperationException("No sudo password was provided.");
 
         try
         {
@@ -185,7 +185,7 @@ public static class PrivilegeSession
                 password + "\n").ConfigureAwait(false);
 
             if (!validation.Success)
-                throw new InvalidOperationException("La contraseña de sudo no es válida.");
+                throw new InvalidOperationException("The sudo password is not valid.");
 
             _validated = true;
         }
@@ -225,6 +225,6 @@ public static class PrivilegeSession
             return new PrivilegeTool(PrivilegeToolKind.Doas, doas);
 
         throw new InvalidOperationException(
-            "No se encontró sudo ni doas. Instala sudo o doas para ejecutar operaciones de RAID.");
+            "Neither sudo nor doas was found. Install sudo or doas to run RAID operations.");
     }
 }

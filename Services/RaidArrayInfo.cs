@@ -15,7 +15,8 @@ public enum RaidArrayState
     Resync,
     Failed,
     ReadOnly,
-    Reshaping
+    Reshaping,
+    Inactive
 }
 
 public class RaidArrayInfo
@@ -83,6 +84,24 @@ public class RaidArrayInfo
     public bool PersistMount { get; set; }
     public bool AutoMount { get; set; }
     public string? MountPath { get; set; }
+
+    // ============================================================
+    // ARRAY DETENIDO / INCOMPLETO
+    // ============================================================
+
+    /// <summary>Array ensamblado en mdadm pero no activo ahora mismo.</summary>
+    public bool IsStopped { get; set; }
+
+    /// <summary>Número de discos que el metadata del array espera.</summary>
+    public int ExpectedDeviceCount { get; set; }
+
+    /// <summary>Discos que faltan respecto al metadata (0 si está completo).</summary>
+    public int MissingDeviceCount { get; set; }
+
+    /// <summary>Mapa de ranuras del metadata, p. ej. "AA.A".</summary>
+    public string ArrayStateMap { get; set; } = "";
+
+    public bool IsIncomplete => IsStopped && MissingDeviceCount > 0;
 
     // ============================================================
     // UI FLAGS

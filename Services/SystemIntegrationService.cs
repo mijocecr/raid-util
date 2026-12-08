@@ -37,22 +37,22 @@ public static class SystemIntegrationService
                 .ConfigureAwait(false);
 
             if (result.Success)
-                LogService.Info($"[INITRAMFS] {tool} completado.");
+                LogService.Info($"[INITRAMFS] {tool} completed.");
             else
-                LogService.Warn($"[INITRAMFS] {tool} falló ({result.ExitCode}): {result.Stderr.Trim()}");
+                LogService.Warn($"[INITRAMFS] {tool} failed ({result.ExitCode}): {result.Stderr.Trim()}");
 
             return;
         }
 
-        LogService.Warn("[INITRAMFS] No se encontró generador de initramfs; " +
-                        "si el array forma parte del root, actualízalo manualmente.");
+        LogService.Warn("[INITRAMFS] No initramfs generator was found; " +
+                        "if the array is part of the root, update it manually.");
     }
 
     public static async Task SettleDevicesAsync(CancellationToken cancellationToken = default)
     {
         if (!ToolLocator.IsAvailable("udevadm"))
         {
-            LogService.Debug("[UDEV] udevadm no disponible; se omite el esperado.");
+            LogService.Debug("[UDEV] udevadm not available; skipping settle.");
             return;
         }
 
@@ -60,14 +60,14 @@ public static class SystemIntegrationService
             new[] { "udevadm", "settle" }, cancellationToken, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
 
         if (!result.Success)
-            LogService.Warn($"[UDEV] udevadm settle falló: {result.Stderr.Trim()}");
+            LogService.Warn($"[UDEV] udevadm settle failed: {result.Stderr.Trim()}");
     }
 
     public static async Task ReloadSystemdAsync(CancellationToken cancellationToken = default)
     {
         if (!File.Exists("/run/systemd/system") || !ToolLocator.IsAvailable("systemctl"))
         {
-            LogService.Debug("[SYSTEMD] systemd no está activo; se omite daemon-reload.");
+            LogService.Debug("[SYSTEMD] systemd is not active; skipping daemon-reload.");
             return;
         }
 
@@ -76,7 +76,7 @@ public static class SystemIntegrationService
             .ConfigureAwait(false);
 
         if (!result.Success)
-            LogService.Warn($"[SYSTEMD] daemon-reload falló: {result.Stderr.Trim()}");
+            LogService.Warn($"[SYSTEMD] daemon-reload failed: {result.Stderr.Trim()}");
     }
 
     /// <summary>

@@ -34,7 +34,7 @@ public static class FstabService
             }
         }
 
-        throw new IOException("No se pudo adquirir el bloqueo de /etc/fstab.");
+        throw new IOException("Could not acquire the /etc/fstab lock.");
     }
 
     // ============================================================

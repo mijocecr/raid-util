@@ -27,7 +27,7 @@ public static class NotificadorLinux
         {
             if (!NotifySendDisponible())
             {
-                DebugConsole.WriteLine($"[NOTIFICACIÓN] {mensaje}");
+                DebugConsole.WriteLine($"[NOTIFICATION] {mensaje}");
                 return;
             }
 
@@ -53,7 +53,7 @@ public static class NotificadorLinux
         }
         catch
         {
-            DebugConsole.WriteLine($"[NOTIFICACIÓN] {mensaje}");
+            DebugConsole.WriteLine($"[NOTIFICATION] {mensaje}");
         }
     }
 

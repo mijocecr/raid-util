@@ -43,7 +43,7 @@ public static class ArrayOperationsService
             array,
             diskName,
             array.IsLinear || array.IsRaid0 ? "--remove" : "--fail",
-            $"/dev/{diskName} marcado como faulty en {array.Path}.",
+            $"/dev/{diskName} marked as faulty in {array.Path}.",
             cancellationToken);
     }
 
@@ -54,7 +54,7 @@ public static class ArrayOperationsService
             array,
             diskName,
             "--set-spare",
-            $"/dev/{diskName} configurado como spare en {array.Path}.",
+            $"/dev/{diskName} configured as spare in {array.Path}.",
             cancellationToken);
     }
 
@@ -66,12 +66,12 @@ public static class ArrayOperationsService
             return OperationResult.Fail(validation);
 
         if (!SafeDiskGuard.CanModifyDevice(diskName, SafeDiskOperation.RemoveMember))
-            return OperationResult.Fail($"Operación bloqueada por SafeDiskGuard para /dev/{diskName}.");
+            return OperationResult.Fail($"Operation blocked by SafeDiskGuard for /dev/{diskName}.");
 
         var ok = await RaidService.Instance.AddDiskToArrayAsync(array.Name, diskName).ConfigureAwait(false);
         return ok
             ? OperationResult.Ok($"Disk recovery started: /dev/{diskName} re-added to {array.Name}.")
-            : OperationResult.Fail($"No se pudo recuperar /dev/{diskName} en {array.Name}.");
+            : OperationResult.Fail($"Could not recover /dev/{diskName} in {array.Name}.");
     }
 
     public static Task<OperationResult> ActivateSpareAsync(
@@ -97,7 +97,7 @@ public static class ArrayOperationsService
             return OperationResult.Fail(validation);
 
         if (deviceCount < 2)
-            return OperationResult.Fail("El número de dispositivos debe ser al menos 2.");
+            return OperationResult.Fail("The number of devices must be at least 2.");
 
         var result = await ShellHelper.RunRootAsync(
             ToolLocator.ResolveOrThrow("mdadm"),
@@ -105,7 +105,7 @@ public static class ArrayOperationsService
             cancellationToken).ConfigureAwait(false);
 
         if (!result.Success)
-            return OperationResult.Fail($"No se pudo iniciar el reshape: {result.Stderr.Trim()}");
+            return OperationResult.Fail($"Could not start the reshape: {result.Stderr.Trim()}");
 
         return OperationResult.Ok(
             $"The array {array.Name} is now reshaping to {deviceCount} devices.");
@@ -135,12 +135,12 @@ public static class ArrayOperationsService
         catch (OperationCanceledException)
         {
             return OperationResult.Ok(
-                message + "\nEl reshape sigue en curso; el filesystem se redimensionará cuando termine.");
+                message + "\nThe reshape is still in progress; the filesystem will be resized when it finishes.");
         }
         catch (Exception ex)
         {
-            LogService.Warn($"[RESHAPE] No se pudo redimensionar el filesystem: {ex.Message}");
-            return OperationResult.Ok(message + $"\nNo se pudo redimensionar el filesystem: {ex.Message}");
+            LogService.Warn($"[RESHAPE] Could not resize the filesystem: {ex.Message}");
+            return OperationResult.Ok(message + $"\nCould not resize the filesystem: {ex.Message}");
         }
     }
 
@@ -156,7 +156,7 @@ public static class ArrayOperationsService
             return OperationResult.Fail(validation);
 
         if (!SafeDiskGuard.CanModifyDevice(diskName, SafeDiskOperation.RemoveMember))
-            return OperationResult.Fail($"Operación bloqueada por SafeDiskGuard para /dev/{diskName}.");
+            return OperationResult.Fail($"Operation blocked by SafeDiskGuard for /dev/{diskName}.");
 
         var result = await ShellHelper.RunRootAsync(
             ToolLocator.ResolveOrThrow("mdadm"),
@@ -165,7 +165,7 @@ public static class ArrayOperationsService
 
         return result.Success
             ? OperationResult.Ok(successMessage)
-            : OperationResult.Fail($"mdadm {action} falló: {result.Stderr.Trim()}");
+            : OperationResult.Fail($"mdadm {action} failed: {result.Stderr.Trim()}");
     }
 
     private static async Task<OperationResult> GrowCoreAsync(
@@ -179,7 +179,7 @@ public static class ArrayOperationsService
             return OperationResult.Fail(validation);
 
         if (deviceCount < 2)
-            return OperationResult.Fail("El número de dispositivos debe ser al menos 2.");
+            return OperationResult.Fail("The number of devices must be at least 2.");
 
         var result = await ShellHelper.RunRootAsync(
             ToolLocator.ResolveOrThrow("mdadm"),
@@ -187,7 +187,7 @@ public static class ArrayOperationsService
             cancellationToken).ConfigureAwait(false);
 
         if (!result.Success)
-            return OperationResult.Fail($"No se pudo iniciar el reshape: {result.Stderr.Trim()}");
+            return OperationResult.Fail($"Could not start the reshape: {result.Stderr.Trim()}");
 
         var message = $"The array {array.Name} is now reshaping to {deviceCount} devices.";
 
@@ -204,12 +204,12 @@ public static class ArrayOperationsService
         }
         catch (OperationCanceledException)
         {
-            message += "\nEl reshape sigue en curso; el filesystem se redimensionará cuando termine.";
+            message += "\nThe reshape is still in progress; the filesystem will be resized when it finishes.";
         }
         catch (Exception ex)
         {
-            LogService.Warn($"[RESHAPE] No se pudo redimensionar el filesystem: {ex.Message}");
-            message += $"\nNo se pudo redimensionar el filesystem: {ex.Message}";
+            LogService.Warn($"[RESHAPE] Could not resize the filesystem: {ex.Message}");
+            message += $"\nCould not resize the filesystem: {ex.Message}";
         }
 
         return OperationResult.Ok(message);
@@ -263,31 +263,31 @@ public static class ArrayOperationsService
 
         var fs = blkid.Stdout.Trim().ToLowerInvariant();
         if (string.IsNullOrEmpty(fs))
-            return "No se detectó filesystem; omitiendo el redimensionado.";
+            return "No filesystem detected; skipping resize.";
 
         if (fs.StartsWith("ext", StringComparison.Ordinal))
         {
             if (!ToolLocator.IsAvailable("resize2fs"))
-                return "resize2fs no está disponible; redimensiona el filesystem manualmente.";
+                return "resize2fs is not available; resize the filesystem manually.";
 
             var result = await ShellHelper.RunRootAsync(
                 ToolLocator.ResolveOrThrow("resize2fs"), new[] { arrayPath }, cancellationToken)
                 .ConfigureAwait(false);
-            return result.Success ? "Filesystem redimensionado." : $"No se pudo redimensionar: {result.Stderr.Trim()}";
+            return result.Success ? "Filesystem resized." : $"Could not resize: {result.Stderr.Trim()}";
         }
 
         if (fs is "xfs" or "btrfs")
         {
             var mountPoint = FindMountPoint(arrayPath);
             if (mountPoint is null)
-                return $"{fs} no está montado; se redimensionará en el próximo montaje.";
+                return $"{fs} is not mounted; it will be resized on the next mount.";
 
             if (fs == "xfs" && ToolLocator.IsAvailable("xfs_growfs"))
             {
                 var result = await ShellHelper.RunRootAsync(
                     ToolLocator.ResolveOrThrow("xfs_growfs"), new[] { mountPoint }, cancellationToken)
                     .ConfigureAwait(false);
-                return result.Success ? "Filesystem XFS redimensionado." : $"No se pudo redimensionar: {result.Stderr.Trim()}";
+                return result.Success ? "XFS filesystem resized." : $"Could not resize: {result.Stderr.Trim()}";
             }
 
             if (fs == "btrfs" && ToolLocator.IsAvailable("btrfs"))
@@ -296,13 +296,13 @@ public static class ArrayOperationsService
                     ToolLocator.ResolveOrThrow("btrfs"),
                     new[] { "filesystem", "resize", "max", mountPoint },
                     cancellationToken).ConfigureAwait(false);
-                return result.Success ? "Filesystem btrfs redimensionado." : $"No se pudo redimensionar: {result.Stderr.Trim()}";
+                return result.Success ? "btrfs filesystem resized." : $"Could not resize: {result.Stderr.Trim()}";
             }
 
-            return $"Herramienta para {fs} no disponible; redimensiona manualmente.";
+            return $"Tool for {fs} is not available; resize manually.";
         }
 
-        return $"Filesystem '{fs}' no soporta redimensionado automático.";
+        return $"Filesystem '{fs}' does not support automatic resizing.";
     }
 
     private static string? FindMountPoint(string device)
@@ -333,7 +333,7 @@ public static class ArrayOperationsService
     private static string? Validate(RaidArrayInfo array, string? diskName = null)
     {
         if (array is null)
-            return "No se seleccionó ningún array.";
+            return "No array was selected.";
 
         var error = InputValidation.ValidateDevicePath(array.Path);
         if (error is not null)

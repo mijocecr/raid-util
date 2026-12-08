@@ -79,7 +79,7 @@ public class StatusService
         }
         catch (Exception ex)
         {
-            LogService.Debug($"[STATUS] No se pudo leer /proc/mdstat: {ex.Message}");
+            LogService.Debug($"[STATUS] Could not read /proc/mdstat: {ex.Message}");
             mdstat = "";
             return false;
         }

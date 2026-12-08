@@ -139,7 +139,7 @@ public partial class DisksView : UserControl
                 try
                 {
                     var list = DiskService.GetAllDisks();
-                    LogService.Info($"[DISKSVIEW] Discos detectados: {list.Count}");
+                    LogService.Info($"[DISKSVIEW] Disks detected: {list.Count}");
 
                     var eligible = list.Where(d =>
                         !d.IsSystemDisk &&
@@ -176,7 +176,7 @@ public partial class DisksView : UserControl
                 }
                 catch (Exception ex)
                 {
-                    LogService.Error($"[DISKSVIEW] Error cargando discos reales: {ex}");
+                    LogService.Error($"[DISKSVIEW] Error loading real disks: {ex}");
                 }
             });
         }
@@ -216,7 +216,7 @@ public partial class DisksView : UserControl
             }
             catch (Exception ex)
             {
-                LogService.Debug($"[DISKSVIEW] smartctl falló para {disk.Name}: {ex.Message}");
+                LogService.Debug($"[DISKSVIEW] smartctl failed for {disk.Name}: {ex.Message}");
             }
         });
 

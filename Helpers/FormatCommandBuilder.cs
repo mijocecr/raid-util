@@ -64,7 +64,7 @@ public static class FormatCommandBuilder
                 if (!string.IsNullOrWhiteSpace(label)) { args.Add("-L"); args.Add(label); }
                 break;
             default:
-                throw new ArgumentException($"Filesystem no soportado: {fileSystem}", nameof(fileSystem));
+                throw new ArgumentException($"Unsupported filesystem: {fileSystem}", nameof(fileSystem));
         }
 
         args.Add(device);

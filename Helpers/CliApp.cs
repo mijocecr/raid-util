@@ -128,9 +128,19 @@ namespace RAID_Util.Helpers
             return string.IsNullOrEmpty(value) ? currentValue : value;
         }
 
-        private static string DescribeArray(RaidArrayInfo array) =>
-            $"{array.Path} | {array.Level} | {array.State} | {array.Disks.Count} disks | " +
-            $"{array.TotalSize} | {(array.IsMounted ? $"mounted at {array.MountPath}" : "not mounted")}";
+        private static string DescribeArray(RaidArrayInfo array)
+        {
+            var stoppedInfo = array.IsStopped
+                ? $" | {array.Disks.Count}/{array.ExpectedDeviceCount} devices" +
+                  (array.MissingDeviceCount > 0
+                      ? $" ({array.MissingDeviceCount} missing)"
+                      : " (complete)")
+                : "";
+
+            return $"{array.Path} | {array.Level} | {array.State} | {array.Disks.Count} disks | " +
+                   $"{array.TotalSize} | {(array.IsMounted ? $"mounted at {array.MountPath}" : "not mounted")}" +
+                   stoppedInfo;
+        }
 
         private static string DescribeDisk(RaidDiskInfo disk) =>
             $"/dev/{disk.Name} | {disk.Size} | {disk.Model} | " +
@@ -139,7 +149,7 @@ namespace RAID_Util.Helpers
 
         private static async Task<List<RaidArrayInfo>> GetArraysAsync()
         {
-            return await RaidService.Instance.GetArraysAsync();
+            return await RaidService.Instance.GetArraysAsync(includeStopped: true);
         }
 
         private static async Task ShowDashboard()
@@ -220,8 +230,11 @@ namespace RAID_Util.Helpers
                     case 2: await CreateArrayFromInventory(); break;
                     case 3:
                     {
-                        var ok = await Task.Run(() => RaidService.Instance.AutoAssemble());
-                        Console.WriteLine(ok ? "Arrays assembled." : "Could not assemble stopped arrays.");
+                        var (ok, message) = await Task.Run(
+                            () => RaidService.Instance.AutoAssembleDetailedAsync());
+                        Console.WriteLine(message);
+                        if (!ok)
+                            Console.WriteLine("Some arrays could not be assembled. Review the message above.");
                         break;
                     }
                     case 4: await MountSelectedArray(); break;
@@ -237,6 +250,12 @@ namespace RAID_Util.Helpers
 
         private static async Task ManageArray(RaidArrayInfo array)
         {
+            if (array.IsStopped)
+            {
+                await ManageStoppedArray(array);
+                return;
+            }
+
             while (true)
             {
                 Console.Clear();
@@ -279,6 +298,63 @@ namespace RAID_Util.Helpers
                         return;
                     case 0: return;
                     default: Console.WriteLine("Invalid option."); break;
+                }
+
+                Pause();
+            }
+        }
+
+        private static async Task ManageStoppedArray(RaidArrayInfo array)
+        {
+            while (true)
+            {
+                Console.Clear();
+                Console.WriteLine($"=== RAID array: {array.Name} (stopped) ===\n");
+                Console.WriteLine($"Path      : {array.Path}");
+                Console.WriteLine($"Level     : {array.Level}");
+                Console.WriteLine($"Size      : {array.TotalSize}");
+                Console.WriteLine($"Devices   : {array.Disks.Count}/{array.ExpectedDeviceCount} detected");
+                Console.WriteLine($"Missing   : {array.MissingDeviceCount}");
+
+                if (array.IsIncomplete)
+                {
+                    Console.WriteLine(
+                        $"\nWARNING: {array.MissingDeviceCount} of {array.ExpectedDeviceCount} member " +
+                        "disks are missing. Connect them before assembling.");
+                }
+                else
+                {
+                    Console.WriteLine("\nAll member disks were detected. The array can be assembled.");
+                }
+
+                if (array.Disks.Count > 0)
+                {
+                    Console.WriteLine("\nDetected member disks:");
+                    foreach (var disk in array.Disks)
+                        Console.WriteLine($"  {disk.Name} : {disk.Role} : {disk.Size}");
+                }
+
+                Console.WriteLine();
+                Console.WriteLine("1) Assemble stopped arrays");
+                Console.WriteLine("0) Back");
+
+                switch (ReadMenuChoice(1))
+                {
+                    case 1:
+                    {
+                        var (ok, message) = await Task.Run(
+                            () => RaidService.Instance.AutoAssembleDetailedAsync());
+                        Console.WriteLine(message);
+                        if (!ok)
+                            Console.WriteLine("Some arrays could not be assembled. Review the message above.");
+                        Pause();
+                        return;
+                    }
+                    case 0:
+                        return;
+                    default:
+                        Console.WriteLine("Invalid option.");
+                        break;
                 }
 
                 Pause();
@@ -1141,7 +1217,7 @@ namespace RAID_Util.Helpers
             catch (Exception ex)
             {
                 Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"\nError: no se pudieron obtener privilegios: {ex.Message}");
+                Console.WriteLine($"\nError: could not obtain privileges: {ex.Message}");
                 Console.ResetColor();
                 Environment.Exit(1);
             }

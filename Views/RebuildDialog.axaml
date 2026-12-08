@@ -20,7 +20,7 @@
         <TextBlock Name="SpeedText" FontSize="14"/>
         <TextBlock Name="EtaText" FontSize="14"/>
 
-        <Button Content="Cerrar" HorizontalAlignment="Right" Name="CloseButton"/>
+        <Button Content="Close" HorizontalAlignment="Right" Name="CloseButton"/>
 
     </StackPanel>
 </Window>

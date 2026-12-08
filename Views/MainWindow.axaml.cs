@@ -101,11 +101,11 @@ public partial class MainWindow : Window
 
             _sudoReady = true;
             Credentials.AllowRaidCalls = true;
-            LogService.Info("[MAIN] Privilegios confirmados.");
+            LogService.Info("[MAIN] Privileges confirmed.");
         }
         catch (Exception ex)
         {
-            LogService.Error($"[MAIN] No se pudieron obtener privilegios: {ex.Message}");
+            LogService.Error($"[MAIN] Could not obtain privileges: {ex.Message}");
             StatusBarText.Text = "Sudo is not accepting authentication.";
 
             await new InfoDialog(
@@ -116,7 +116,7 @@ public partial class MainWindow : Window
                 "• PAM lockout\n" +
                 "• sudoers restrictions\n" +
                 "• Incorrect password\n" +
-                "• doas sin NOPASSWD\n\n" +
+                "• doas without NOPASSWD\n\n" +
                 "To avoid triggering an account lockout, RAID-Util will not retry automatically."
             ).ShowDialog(this);
 

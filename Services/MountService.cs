@@ -101,7 +101,7 @@ public static class MountService
 
         if (string.IsNullOrWhiteSpace(fsType))
         {
-            LogService.Error($"[MOUNT] ERROR: El dispositivo {device} NO tiene filesystem. Abortando montaje.");
+            LogService.Error($"[MOUNT] ERROR: Device {device} has NO filesystem. Aborting mount.");
             return false;
         }
 
@@ -122,7 +122,7 @@ public static class MountService
 
         if (r.ExitCode != 0)
         {
-            LogService.Error($"[MOUNT] ERROR al montar {device}: {r.Stderr}");
+            LogService.Error($"[MOUNT] ERROR mounting {device}: {r.Stderr}");
             return false;
         }
 

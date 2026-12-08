@@ -31,7 +31,7 @@ public static class DiskIconHelper
     {
         if (string.IsNullOrWhiteSpace(uri) || !uri.StartsWith("avares://"))
         {
-            DebugConsole.WriteLine($"[ICONHELPER] Ruta inválida '{uri}', usando default.");
+            DebugConsole.WriteLine($"[ICONHELPER] Invalid path '{uri}', using default.");
             return DefaultIcon;
         }
 
@@ -42,13 +42,13 @@ public static class DiskIconHelper
     {
         try
         {
-            DebugConsole.WriteLine($"[ICONHELPER] Cargando icono: {uri}");
+            DebugConsole.WriteLine($"[ICONHELPER] Loading icon: {uri}");
             using var stream = AssetLoader.Open(new Uri(uri));
             return new Bitmap(stream);
         }
         catch
         {
-            DebugConsole.WriteLine($"[ICONHELPER] FALLO al abrir '{uri}', usando default.");
+            DebugConsole.WriteLine($"[ICONHELPER] FAILED to open '{uri}', using default.");
 
             using var fallback = AssetLoader.Open(new Uri(DefaultIcon));
             return new Bitmap(fallback);

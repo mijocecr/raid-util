@@ -89,7 +89,7 @@ public static class CommandRunner
                 }
 
                 return new CommandResult(1, stdoutTask.Status == TaskStatus.RanToCompletion ? stdoutTask.Result : "",
-                    $"Timeout tras {effectiveTimeout.TotalSeconds:0} s ejecutando {fileName}");
+                    $"Timeout after {effectiveTimeout.TotalSeconds:0} s running {fileName}");
             }
 
             await completion.ConfigureAwait(false);
@@ -122,7 +122,7 @@ public static class CommandRunner
     {
         var shell = ToolLocator.Resolve("bash")
                     ?? ToolLocator.Resolve("sh")
-                    ?? throw new InvalidOperationException("No se encontró bash ni sh en PATH.");
+                    ?? throw new InvalidOperationException("Neither bash nor sh was found in PATH.");
 
         return RunAsync(shell, new[] { "-c", CommandRewriter.Rewrite(command) }, cancellationToken, timeout);
     }

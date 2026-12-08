@@ -61,6 +61,11 @@ public partial class RaidView : UserControl
     private List<RaidArrayInfo> _arrays = new();
     private RaidArrayInfo? _selectedArray;
 
+    // Firma de cada array detenido para avisar solo cuando cambie de verdad
+    // (por ejemplo, cuando desaparece un disco entre refrescos).
+    private readonly Dictionary<string, string> _knownStoppedArrayStates =
+        new(StringComparer.OrdinalIgnoreCase);
+
     private bool _monitorBlinkState;
     private DispatcherTimer? _monitorBlinkTimer;
     private string? _monitoringArrayName;
@@ -98,10 +103,12 @@ public partial class RaidView : UserControl
 
     private void SyncSelectionButtons()
     {
-        var hasSelection = _selectedArray != null;
-        BtnDeleteArray.IsEnabled = hasSelection;
-        BtnConfigArrays.IsEnabled = hasSelection;
-        BtnInitialize.IsEnabled = hasSelection;
+        // Un array detenido no existe como /dev/mdX todavía: delete/config/initialize
+        // fallarían. Debe ensamblarse primero (botón Assemble).
+        var hasActiveSelection = _selectedArray != null && !_selectedArray.IsStopped;
+        BtnDeleteArray.IsEnabled = hasActiveSelection;
+        BtnConfigArrays.IsEnabled = hasActiveSelection;
+        BtnInitialize.IsEnabled = hasActiveSelection;
     }
 
     private void SelectArray(RaidArrayInfo? array, bool toggleMonitoringIfAlreadySelected = false)
@@ -191,7 +198,10 @@ public partial class RaidView : UserControl
                     d.Icon = "avares://RAID-Util/Assets/Icons/disk-hdd.png";
             }
 
-            a.DiskSummary = $"{a.Disks.Count}× Disk";
+            a.DiskSummary = a.IsStopped
+                ? $"{a.Disks.Count}/{Math.Max(a.ExpectedDeviceCount, a.Disks.Count)} disks" +
+                  (a.MissingDeviceCount > 0 ? $" • {a.MissingDeviceCount} missing" : "")
+                : $"{a.Disks.Count}× Disk";
 
             if (a.RebuildProgress < 0 || a.RebuildProgress > 100)
                 a.RebuildProgress = 0;
@@ -269,11 +279,14 @@ public partial class RaidView : UserControl
         _isBuildingUI = false;
     }
 
-    private Color GetArrayGlowColor(RaidArrayState state)
+    private Color GetArrayGlowColor(RaidArrayInfo array)
     {
         var isDark = Application.Current!.ActualThemeVariant == ThemeVariant.Dark;
 
-        return state switch
+        if (array.IsIncomplete)
+            return isDark ? Color.Parse("#D32F2F") : Color.Parse("#B71C1C");
+
+        return array.State switch
         {
             RaidArrayState.Clean or RaidArrayState.Active =>
                 isDark ? Color.Parse("#1C69D4") : Color.Parse("#0A4FB3"),
@@ -286,6 +299,9 @@ public partial class RaidView : UserControl
 
             RaidArrayState.Failed =>
                 isDark ? Color.Parse("#D32F2F") : Color.Parse("#B71C1C"),
+
+            RaidArrayState.Inactive =>
+                isDark ? Color.Parse("#A7C7FF") : Color.Parse("#7AA8FF"),
 
             _ =>
                 isDark ? Color.Parse("#F2C94C") : Color.Parse("#D9B03F")
@@ -381,9 +397,15 @@ public partial class RaidView : UserControl
 
         var metaText = new TextBlock
         {
-            Text = $"{safeDisks.Count} disks • {safeState}",
+            Text = array.IsStopped
+                ? (array.MissingDeviceCount > 0
+                    ? $"{safeDisks.Count}/{array.ExpectedDeviceCount} disks • {array.MissingDeviceCount} missing"
+                    : $"{safeDisks.Count} disks • Stopped")
+                : $"{safeDisks.Count} disks • {safeState}",
             FontSize = 10,
-            Foreground = dimBrush,
+            Foreground = array.IsIncomplete
+                ? (IBrush)Application.Current!.FindResource("BMWHealthCriticalBrush")!
+                : dimBrush,
             TextWrapping = TextWrapping.Wrap
         };
 
@@ -448,7 +470,7 @@ public partial class RaidView : UserControl
         grid.Children.Add(statusDot);
         Grid.SetColumn(statusDot, 1);
 
-        var glowColor = GetArrayGlowColor(array.State);
+        var glowColor = GetArrayGlowColor(array);
         var baseSurface = (IBrush)Application.Current!.FindResource("BMWSurfaceElevatedBrush")!;
         var borderDefault = (IBrush)Application.Current!.FindResource("BMWBorderBrush")!;
 
@@ -484,16 +506,19 @@ public partial class RaidView : UserControl
    
     private Border BuildArrayStatusDot(RaidArrayInfo array)
     {
-        Color color = array.State switch
-        {
-            RaidArrayState.Clean or RaidArrayState.Active => Color.FromRgb(0, 200, 0),
-            RaidArrayState.ReadOnly => Color.FromRgb(0, 150, 255),
-            RaidArrayState.Rebuilding or RaidArrayState.Resync or
-            RaidArrayState.Reshaping or RaidArrayState.Recovering => Color.FromRgb(255, 200, 0),
-            RaidArrayState.Degraded => Color.FromRgb(255, 165, 0),
-            RaidArrayState.Failed => Color.FromRgb(220, 0, 0),
-            _ => Color.FromRgb(90, 90, 90)
-        };
+        Color color = array.IsIncomplete
+            ? Color.FromRgb(220, 0, 0)
+            : array.State switch
+            {
+                RaidArrayState.Clean or RaidArrayState.Active => Color.FromRgb(0, 200, 0),
+                RaidArrayState.ReadOnly => Color.FromRgb(0, 150, 255),
+                RaidArrayState.Rebuilding or RaidArrayState.Resync or
+                RaidArrayState.Reshaping or RaidArrayState.Recovering => Color.FromRgb(255, 200, 0),
+                RaidArrayState.Degraded => Color.FromRgb(255, 165, 0),
+                RaidArrayState.Failed => Color.FromRgb(220, 0, 0),
+                RaidArrayState.Inactive => Color.FromRgb(120, 144, 156),
+                _ => Color.FromRgb(90, 90, 90)
+            };
 
         var glow = new Border
         {
@@ -526,6 +551,12 @@ public partial class RaidView : UserControl
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (array.IsIncomplete)
+            {
+                AnimateSOS(glow);
+                return;
+            }
+
             if (array.State == RaidArrayState.Failed)
             {
                 AnimateSOS(glow);
@@ -709,7 +740,7 @@ public partial class RaidView : UserControl
     {
         try
         {
-            var arrays = await Task.Run(() => RaidService.Instance.GetArraysAsync());
+            var arrays = await Task.Run(() => RaidService.Instance.GetArraysAsync(includeStopped: true));
             if (arrays is null)
                 return;
 
@@ -865,15 +896,36 @@ public partial class RaidView : UserControl
             TextAlignment = TextAlignment.Center
         });
 
-        DetailPanel.Children.Add(new TextBlock
+        if (array.IsStopped)
         {
-            Text = $"{safeLevel} • {safeState} • {safeDisks.Count} disks ({activeCount} OK, {faultyCount} Faulty)",
-            FontSize = 12,
-            Foreground = accentBrush,
-            TextWrapping = TextWrapping.Wrap,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            TextAlignment = TextAlignment.Center
-        });
+            var diskLine = $"{safeLevel} • STOPPED • {safeDisks.Count}/{array.ExpectedDeviceCount} disks";
+            if (array.MissingDeviceCount > 0)
+                diskLine += $" • {array.MissingDeviceCount} missing";
+
+            DetailPanel.Children.Add(new TextBlock
+            {
+                Text = diskLine,
+                FontSize = 12,
+                Foreground = array.IsIncomplete
+                    ? (IBrush)Application.Current!.FindResource("BMWHealthCriticalBrush")!
+                    : accentBrush,
+                TextWrapping = TextWrapping.Wrap,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center
+            });
+        }
+        else
+        {
+            DetailPanel.Children.Add(new TextBlock
+            {
+                Text = $"{safeLevel} • {safeState} • {safeDisks.Count} disks ({activeCount} OK, {faultyCount} Faulty)",
+                FontSize = 12,
+                Foreground = accentBrush,
+                TextWrapping = TextWrapping.Wrap,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center
+            });
+        }
 
         DetailPanel.Children.Add(new TextBlock
         {
@@ -884,6 +936,46 @@ public partial class RaidView : UserControl
             HorizontalAlignment = HorizontalAlignment.Center,
             TextAlignment = TextAlignment.Center
         });
+
+        if (array.IsStopped)
+        {
+            var warningBrush = (IBrush)Application.Current!.FindResource(
+                array.IsIncomplete ? "BMWHealthCriticalBrush" : "BMWHealthWarningBrush")!;
+
+            var message = array.IsIncomplete
+                ? $"{array.MissingDeviceCount} of {array.ExpectedDeviceCount} member disks are missing. " +
+                  "Connect the missing disk(s) before assembling. Starting the array with missing " +
+                  "disks can leave it degraded or fail."
+                : $"All {array.ExpectedDeviceCount} member disks were detected. " +
+                  "Use \"Assemble\" to start the array again.";
+
+            var missingSlots = array.ArrayStateMap
+                .Select((slot, index) => (slot, index))
+                .Where(x => x.slot is '.' or '_')
+                .Select(x => (x.index + 1).ToString())
+                .ToList();
+
+            if (missingSlots.Count > 0)
+                message += $"\nMissing slots: {string.Join(", ", missingSlots)} (1-based).";
+
+            DetailPanel.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(((ISolidColorBrush)warningBrush).Color, 0.14),
+                BorderBrush = warningBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 7),
+                Margin = new Thickness(0, 4, 0, 2),
+                Child = new TextBlock
+                {
+                    Text = (array.IsIncomplete ? "⚠ INCOMPLETE ARRAY\n" : "ARRAY STOPPED\n") + message,
+                    FontSize = 12,
+                    FontWeight = FontWeight.SemiBold,
+                    Foreground = warningBrush,
+                    TextWrapping = TextWrapping.Wrap
+                }
+            });
+        }
 
         if (safeName.Equals("md127", StringComparison.OrdinalIgnoreCase) && array.PersistMount == false)
         {
@@ -959,7 +1051,8 @@ public partial class RaidView : UserControl
             });
         }
 
-        DetailPanel.Children.Add(BuildMountOptions(array));
+        if (!array.IsStopped)
+            DetailPanel.Children.Add(BuildMountOptions(array));
 
         foreach (var disk in safeDisks)
             DetailPanel.Children.Add(BuildDiskCard(array, disk));
@@ -1018,7 +1111,7 @@ public partial class RaidView : UserControl
                 else
                 {
                     if (!MountService.Mount(array.Path, mountPoint, cfg))
-                        await ShowInfo("Error", $"No se pudo montar {array.Path} en {mountPoint}.");
+                        await ShowInfo("Error", $"Could not mount {array.Path} at {mountPoint}.");
                 }
 
                 BuildDetailPanel(array);
@@ -1196,6 +1289,13 @@ public partial class RaidView : UserControl
         var menu = new ContextMenu();
 
         menu.Items.Add(new MenuItem { Header = "SMART Info", Tag = "smart" });
+
+        // Un array detenido no se puede modificar con mdadm hasta ensamblarlo.
+        if (array.IsStopped)
+        {
+            AttachMenuHandlers(menu, array, disk);
+            return menu;
+        }
 
         if (array.IsRaid0 || array.IsLinear)
         {
@@ -1600,13 +1700,13 @@ public partial class RaidView : UserControl
 
     private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
     {
-        DebugConsole.WriteLine("[RAIDVIEW] Attached → Auto-refresh iniciado");
+        DebugConsole.WriteLine("[RAIDVIEW] Attached → Auto-refresh started");
         StartProgressAutoRefresh();
     }
 
     private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e)
     {
-        DebugConsole.WriteLine("[RAIDVIEW] Detached → Auto-refresh detenido");
+        DebugConsole.WriteLine("[RAIDVIEW] Detached → Auto-refresh stopped");
         StopProgressAutoRefresh();
     }
 
@@ -1617,24 +1717,56 @@ public partial class RaidView : UserControl
         var service = RaidService.Instance;
         var parent = GetWindow();
 
+        var incomplete = _arrays
+            .Where(a => a.IsIncomplete)
+            .ToList();
+
+        if (incomplete.Count > 0)
+        {
+            var details = string.Join("\n", incomplete.Select(a =>
+                $"• {a.Name}: {a.MissingDeviceCount} of {a.ExpectedDeviceCount} disks missing " +
+                $"({a.Disks.Count} present)"));
+
+            var proceed = await ShowConfirm(
+                "Incomplete arrays detected",
+                "These arrays do not have all their member disks:\n\n" +
+                details +
+                "\n\nThey will be skipped. Connect the missing disks first. " +
+                "Assemble the remaining complete arrays now?");
+
+            if (!proceed)
+                return;
+        }
+
         var loading = new LoadingDialog("Assembling arrays...");
         loading.Show(parent);
 
         await Task.Delay(50);
 
-        var ok = await Task.Run(() => service.AutoAssemble());
+        (bool Ok, string Message) result;
 
-        loading.Close();
+        try
+        {
+            result = await Task.Run(() => service.AutoAssembleDetailedAsync());
+        }
+        finally
+        {
+            loading.Close();
+        }
 
-        if (!ok)
+        if (!result.Ok)
         {
             NotificadorLinux.Enviar("Error assembling arrays.", 6000, "critical");
-            await ShowInfo("Error", "Could not assemble stopped arrays.");
+            await ShowInfo("Error", result.Message);
+            await LoadRaidAsync();
             return;
         }
 
-        await ShowInfo("Success", "Arrays assembled correctly.");
-        BtnRefreshArrays.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (result.Message.Contains("Skipped", StringComparison.OrdinalIgnoreCase))
+            NotificadorLinux.Enviar("Some arrays were skipped because disks are missing.", 8000, "critical");
+
+        await ShowInfo("Assemble", result.Message);
+        await LoadRaidAsync();
     }
 
     private async void OnInitializeClicked(object? sender, RoutedEventArgs e)
@@ -2050,7 +2182,7 @@ public partial class RaidView : UserControl
                     if (afterCreate)
                         await Task.Delay(150);
 
-                    var arraysTask = service.GetArraysAsync();
+                    var arraysTask = service.GetArraysAsync(includeStopped: true);
                     var disksTask = service.GetAllDisksAsync();
 
                     await Task.WhenAll(arraysTask, disksTask);
@@ -2080,6 +2212,8 @@ public partial class RaidView : UserControl
                         (desktop.MainWindow as MainWindow)?.UpdateStatus("RAID information refreshed.");
                 });
             }
+
+            await WarnAboutIncompleteArraysAsync();
         }
         catch (Exception ex)
         {
@@ -2092,6 +2226,65 @@ public partial class RaidView : UserControl
             if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
                 (desktop.MainWindow as MainWindow)?.UpdateStatus("Error loading RAID information.");
         }
+    }
+
+    private async Task WarnAboutIncompleteArraysAsync()
+    {
+        var currentNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var changed = new List<RaidArrayInfo>();
+
+        foreach (var array in _arrays.Where(a => a.IsStopped))
+        {
+            currentNames.Add(array.Name);
+
+            var members = string.Join(",",
+                array.Disks
+                    .Select(d => d.Name)
+                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+
+            var signature =
+                $"{array.Level}|{array.ExpectedDeviceCount}|{array.MissingDeviceCount}|{members}";
+
+            var isNewOrChanged =
+                !_knownStoppedArrayStates.TryGetValue(array.Name, out var previous) ||
+                !string.Equals(previous, signature, StringComparison.Ordinal);
+
+            _knownStoppedArrayStates[array.Name] = signature;
+
+            if (isNewOrChanged && array.IsIncomplete)
+                changed.Add(array);
+        }
+
+        // Olvidar arrays que ya no están detenidos (se ensamblaron o borraron).
+        foreach (var stale in _knownStoppedArrayStates.Keys
+                     .Where(name => !currentNames.Contains(name))
+                     .ToList())
+        {
+            _knownStoppedArrayStates.Remove(stale);
+        }
+
+        if (changed.Count == 0)
+            return;
+
+        foreach (var array in changed)
+        {
+            NotificadorLinux.Enviar(
+                $"Array {array.Name} is incomplete: " +
+                $"{array.MissingDeviceCount} of {array.ExpectedDeviceCount} disks missing.",
+                8000,
+                "critical");
+        }
+
+        var details = string.Join("\n", changed.Select(array =>
+            $"• {array.Name}: {array.MissingDeviceCount} of {array.ExpectedDeviceCount} disks missing " +
+            $"({array.Disks.Count} present)"));
+
+        await ShowInfo(
+            "RAID array changed",
+            "One or more stopped arrays do not have all their member disks:\n\n" +
+            details +
+            "\n\nConnect the missing disks before using Assemble. Starting an array with " +
+            "missing disks can leave it degraded or fail.");
     }
 
     private string GetStateIcon(RaidArrayState state)
@@ -2110,6 +2303,9 @@ public partial class RaidView : UserControl
             RaidArrayState.Failed =>
                 "avares://RAID-Util/Assets/Icons/array-error.png",
 
+            RaidArrayState.Inactive =>
+                "avares://RAID-Util/Assets/Icons/array-readonly.png",
+
             _ =>
                 "avares://RAID-Util/Assets/Icons/array-caution.png"
         };
@@ -2126,6 +2322,46 @@ public partial class RaidView : UserControl
         }
 
         var act = action?.Trim().ToLowerInvariant() ?? "";
+
+        if (array.IsStopped)
+        {
+            if (act == "details")
+            {
+                var lines = new List<string>
+                {
+                    $"Array     : {array.Name}",
+                    $"Path      : {array.Path}",
+                    $"Level     : {array.Level}",
+                    "State     : stopped (not assembled)",
+                    $"Expected  : {array.ExpectedDeviceCount} disks",
+                    $"Detected  : {array.Disks.Count} disks",
+                    $"Missing   : {array.MissingDeviceCount}",
+                    $"Size      : {array.TotalSize}",
+                    ""
+                };
+
+                foreach (var disk in array.Disks)
+                    lines.Add($"  {disk.Name} : {disk.Size} : {disk.Role}");
+
+                var ownerDlg = this.GetVisualRoot() as Window;
+                var dlg = new ConsoleDialog($"Array Details — {array.Name}", string.Join("\n", lines));
+
+                if (ownerDlg != null)
+                    await dlg.ShowDialog(ownerDlg);
+                else
+                    await dlg.ShowDialog(new Window());
+
+                return;
+            }
+
+            await ShowInfo(
+                "Array stopped",
+                $"{array.Name} is not assembled. Use the Assemble button to start it. " +
+                (array.IsIncomplete
+                    ? $"Warning: {array.MissingDeviceCount} of {array.ExpectedDeviceCount} disks are missing."
+                    : "All member disks are present."));
+            return;
+        }
 
         bool isRaid0 = array.Level.Equals("raid0", StringComparison.OrdinalIgnoreCase);
         bool isLinear = array.Level.Equals("linear", StringComparison.OrdinalIgnoreCase);
@@ -2295,7 +2531,26 @@ public partial class RaidView : UserControl
 
                 case "stop":
                 {
-                    var (ok, msg) = await service.StopArraySafeAsync(array.Name);
+                    bool ok;
+                    string msg;
+
+                    // Si el timestamp de sudo caducó, pide la contraseña antes de
+                    // abrir el diálogo de carga: LoadingDialog es Topmost y taparía
+                    // al PasswordDialog.
+                    try
+                    {
+                        await Task.Run(() => PrivilegeSession.RunRootAsync(new[] { "true" }));
+                    }
+                    catch (Exception ex)
+                    {
+                        await ShowConfirm("Authentication failed", ex.Message);
+                        return;
+                    }
+
+                    using (LoadingService.Show("Stopping array...", this.GetVisualRoot() as Window))
+                    {
+                        (ok, msg) = await Task.Run(() => service.StopArraySafeAsync(array.Name));
+                    }
 
                     if (!ok)
                     {

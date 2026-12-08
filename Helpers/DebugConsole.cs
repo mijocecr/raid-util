@@ -21,7 +21,7 @@ public static class DebugConsole
 
         // Los errores deben quedar visibles con el nivel de log por defecto.
         if (upper.Contains("ERROR") || upper.Contains("EXCEPTION") ||
-            upper.Contains("FALLO") || upper.Contains("WARNING"))
+            upper.Contains("FAILED") || upper.Contains("WARNING"))
             LogService.Error(text);
         else
             LogService.Debug(text);

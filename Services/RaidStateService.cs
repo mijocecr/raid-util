@@ -102,7 +102,7 @@ public class RaidStateService
             if (!_operationsInProgress.Contains(array.Name))
                 continue;
 
-            LogService.Debug($"[STATE] Operación finalizada confirmada en {array.Name}");
+            LogService.Debug($"[STATE] Operation completion confirmed on {array.Name}");
 
             array.RebuildProgress = 100;
             array.RebuildETA = "0 min";
