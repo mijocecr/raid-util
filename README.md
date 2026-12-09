@@ -183,7 +183,7 @@ It focuses on reliability and does not modify any RAID configuration outside the
 
 ---
 
-<img width="550" height="667" alt="RAID-Util interface" src="docs/media/raid-util.gif" />
+<img width="1264" height="842" alt="RAID-Util interface" src="docs/media/raid-util-poster.png" />
 
 
 
