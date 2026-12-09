@@ -29,27 +29,14 @@
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource BMWAccentBrush}" />
 
-                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12" RowSpacing="6">
-
-                        <StackPanel Grid.Column="0" Spacing="2">
-                            <TextBlock Text="Array name"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource BMWTextBrush}" />
-                            <TextBox x:Name="TxtName"
-                                     Height="28"
-                                     Width="180" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="1" Spacing="2">
-                            <TextBlock Text="Volume label"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource BMWTextBrush}" />
-                            <TextBox x:Name="TxtFsLabel"
-                                     Height="28"
-                                     Width="180" />
-                        </StackPanel>
-
-                    </Grid>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Volume label (EXT filesystems only)"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource BMWTextBrush}" />
+                        <TextBox x:Name="TxtFsLabel"
+                                 Height="28"
+                                 Width="180" />
+                    </StackPanel>
                 </StackPanel>
 
                 <!-- MOUNT -->
@@ -146,7 +133,7 @@
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
 
                         <StackPanel Spacing="2" Grid.Column="0">
-                            <TextBlock Text="Resync priority"
+                            <TextBlock Text="Min resync speed (KiB/s)"
                                        FontSize="12"
                                        Foreground="{DynamicResource BMWTextBrush}" />
                             <NumericUpDown x:Name="NumResyncPriority"
@@ -156,7 +143,7 @@
                         </StackPanel>
 
                         <StackPanel Spacing="2" Grid.Column="1">
-                            <TextBlock Text="Speed limit"
+                            <TextBlock Text="Max resync speed (KiB/s)"
                                        FontSize="12"
                                        Foreground="{DynamicResource BMWTextBrush}" />
                             <NumericUpDown x:Name="NumResyncMaxSpeed"

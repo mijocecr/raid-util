@@ -36,21 +36,6 @@ public partial class RaidView : UserControl
     
     private static readonly CornerRadius GlowRadius = new(10);
 
-    private static readonly ContextMenu ArrayMenu = new()
-    {
-        Items =
-        {
-            new MenuItem { Header = "Start resync/rebuild", Tag = "resync" },
-            new MenuItem { Header = "Force check", Tag = "check" },
-            new MenuItem { Header = "Force repair", Tag = "repair" },
-            new MenuItem { Header = "Stop array", Tag = "stop" },
-            new MenuItem { Header = "Details", Tag = "details" },
-            new MenuItem { Header = "Add disk to array", Tag = "add_disk" },
-            new MenuItem { Header = "Reshape Array (Expand)", Tag = "reshape" },
-            new MenuItem { Header = "Mount persistence", Tag = "toggle_persist" }
-        }
-    };
-
     private readonly Dictionary<string, Border> _progressBars = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, TextBlock> _progressLabels = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Border> _arrayCardBorders = new(StringComparer.OrdinalIgnoreCase);
@@ -88,15 +73,6 @@ public partial class RaidView : UserControl
         DetachedFromVisualTree += OnDetached;
 
         SyncSelectionButtons();
-
-        foreach (var item in ArrayMenu.Items.OfType<MenuItem>())
-        {
-            item.Click += (_, _) =>
-            {
-                if (_selectedArray != null)
-                    OnMoreMenuClick(_selectedArray, item.Tag?.ToString());
-            };
-        }
     }
 
     public bool IsFakeMode => false; // Cambiar esto a false antes de publicar
@@ -426,18 +402,9 @@ public partial class RaidView : UserControl
         {
             SelectArray(array);
 
-            foreach (var item in ArrayMenu.Items.OfType<MenuItem>())
-            {
-                if (item.Tag?.ToString() == "toggle_persist")
-                {
-                    item.Header = array.PersistMount
-                        ? "Remove persistent mount"
-                        : "Persist mount";
-                }
-            }
-
-            ArrayMenu.PlacementTarget = btnMore;
-            ArrayMenu.Open(btnMore);
+            var menu = BuildArrayMenu(array);
+            menu.PlacementTarget = btnMore;
+            menu.Open(btnMore);
         };
 
         if (safeName.Equals("md127", StringComparison.OrdinalIgnoreCase) && array.PersistMount == false)
@@ -1283,6 +1250,52 @@ public partial class RaidView : UserControl
         };
     }
     
+
+    private ContextMenu BuildArrayMenu(RaidArrayInfo array)
+    {
+        var menu = new ContextMenu();
+
+        void Add(string header, string tag)
+        {
+            var item = new MenuItem { Header = header, Tag = tag };
+            // El handler captura el array concreto, no _selectedArray: el menú
+            // sigue apuntando al mismo array aunque cambie la selección.
+            item.Click += async (_, _) => await OnMoreMenuClick(array, tag);
+            menu.Items.Add(item);
+        }
+
+        // Un array detenido solo se puede ensamblar (si está completo) o ver.
+        if (array.IsStopped)
+        {
+            Add(array.IsIncomplete
+                    ? "Assemble this array (incomplete)"
+                    : "Assemble this array",
+                "assemble");
+            Add("Details", "details");
+            return menu;
+        }
+
+        // Resync, check, repair y gestión de miembros requieren redundancia.
+        if (array.SupportsCheck)
+        {
+            Add("Start resync", "resync");
+            Add("Force check", "check");
+            Add("Force repair", "repair");
+            Add("Add disk to array", "add_disk");
+        }
+
+        if (ArrayOperationsService.CanExpand(array))
+            Add("Reshape Array (Expand)", "reshape");
+
+        Add("Stop array", "stop");
+        Add("Details", "details");
+        Add(array.PersistMount
+                ? "Remove persistent mount"
+                : "Persist mount",
+            "toggle_persist");
+
+        return menu;
+    }
 
     private ContextMenu BuildDiskMenu(RaidArrayInfo array, RaidDiskInfo disk)
     {
@@ -2311,7 +2324,7 @@ public partial class RaidView : UserControl
         };
     }
 
-    private async void OnMoreMenuClick(RaidArrayInfo array, string? action)
+    private async Task OnMoreMenuClick(RaidArrayInfo array, string? action)
     {
         var service = RaidService.Instance;
 
@@ -2354,6 +2367,12 @@ public partial class RaidView : UserControl
                 return;
             }
 
+            if (act == "assemble")
+            {
+                await AssembleArrayUI(array);
+                return;
+            }
+
             await ShowInfo(
                 "Array stopped",
                 $"{array.Name} is not assembled. Use the Assemble button to start it. " +
@@ -2363,8 +2382,8 @@ public partial class RaidView : UserControl
             return;
         }
 
-        bool isRaid0 = array.Level.Equals("raid0", StringComparison.OrdinalIgnoreCase);
-        bool isLinear = array.Level.Equals("linear", StringComparison.OrdinalIgnoreCase);
+        bool isRaid0 = array.IsRaid0;
+        bool isLinear = array.IsLinear;
 
         if ((isRaid0 || isLinear) && act is not ("stop" or "details" or "toggle_persist"))
         {
@@ -2404,6 +2423,7 @@ public partial class RaidView : UserControl
                             else
                             {
                                 array.PersistMount = true;
+                                SyncPersistConfig(array);
                                 NotificadorLinux.Enviar("Mount persisted.", 6000, "info");
                                 await RefreshArraysAsync();
                             }
@@ -2422,6 +2442,7 @@ public partial class RaidView : UserControl
                             else
                             {
                                 array.PersistMount = false;
+                                SyncPersistConfig(array);
                                 NotificadorLinux.Enviar("Persistent mount removed.", 6000, "info");
                                 await RefreshArraysAsync();
                             }
@@ -2450,12 +2471,20 @@ public partial class RaidView : UserControl
                         return;
                     }
 
+                    if (!await service.StartArrayResyncAsync(array.Name))
+                    {
+                        await ShowInfo(
+                            "Resync",
+                            "The array did not start a resync. It may already be " +
+                            "consistent or busy. Check the log for details.");
+                        await LoadRaidAsync();
+                        return;
+                    }
+
                     array.State = RaidArrayState.Resync;
                     array.RebuildProgress = 0;
                     array.RebuildETA = "N/A";
                     UpdateArrayCardProgress(array);
-
-                    await service.StartArrayResyncAsync(array.Name);
 
                     var ownerrs = this.GetVisualRoot() as Window;
                     var dlgrb = new RebuildDialog(array.Name);
@@ -2655,6 +2684,59 @@ public partial class RaidView : UserControl
             NotificadorLinux.Enviar($"Array action error:\n{ex.Message}", 6000, "critical");
             await ShowInfo("Error", $"Array action failed:\n{ex.Message}");
         }
+    }
+
+    private static void SyncPersistConfig(RaidArrayInfo array)
+    {
+        // El estado real de persistencia vive en /etc/fstab. Se refleja en el
+        // JSON para que la ventana Config no muestre un valor desfasado.
+        try
+        {
+            var cfg = ArrayConfigService.Load(array.BaseName);
+            if (cfg.PersistMount == array.PersistMount)
+                return;
+
+            cfg.PersistMount = array.PersistMount;
+            ArrayConfigService.Save(array.BaseName, cfg);
+        }
+        catch (Exception ex)
+        {
+            LogService.Debug($"[PERSIST] Could not sync config for {array.Name}: {ex.Message}");
+        }
+    }
+
+    private async Task AssembleArrayUI(RaidArrayInfo array)
+    {
+        if (array.IsIncomplete)
+        {
+            await ShowInfo(
+                "Incomplete array",
+                $"{array.Name} is missing {array.MissingDeviceCount} of " +
+                $"{array.ExpectedDeviceCount} disks. Connect the missing disks before " +
+                "assembling it.");
+            return;
+        }
+
+        var parent = GetWindow();
+        var loading = new LoadingDialog($"Assembling {array.Name}...");
+        loading.Show(parent);
+
+        (bool Ok, string Message) result;
+
+        try
+        {
+            result = await Task.Run(() => RaidService.Instance.AssembleArrayAsync(array));
+        }
+        finally
+        {
+            loading.Close();
+        }
+
+        if (!result.Ok)
+            NotificadorLinux.Enviar($"Error assembling {array.Name}.", 6000, "critical");
+
+        await ShowInfo("Assemble", result.Message);
+        await LoadRaidAsync();
     }
 
     private async Task RemoveDiskFromArrayUI(RaidArrayInfo array, string diskName)

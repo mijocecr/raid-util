@@ -263,7 +263,7 @@ namespace RAID_Util.Helpers
                 Console.WriteLine("1) Details");
                 Console.WriteLine("2) Initialize / format");
                 Console.WriteLine("3) Configure array");
-                Console.WriteLine("4) Start resync / rebuild");
+                Console.WriteLine("4) Start resync");
                 Console.WriteLine("5) Force consistency check");
                 Console.WriteLine("6) Force repair");
                 Console.WriteLine("7) Add disk");
@@ -527,12 +527,12 @@ namespace RAID_Util.Helpers
                 return;
             }
 
-            if (!Confirm($"Start resync / rebuild on {DescribeArray(array)}?"))
+            if (!Confirm($"Start resync on {DescribeArray(array)}?"))
                 return;
 
             Console.WriteLine(await RaidService.Instance.StartArrayResyncAsync(array.Name)
-                ? "Resync / rebuild started."
-                : "Could not start resync / rebuild.");
+                ? "Resync started."
+                : "Could not start resync. The array may be consistent or busy.");
         }
 
         private static async Task CheckArray(RaidArrayInfo array)
@@ -746,7 +746,6 @@ namespace RAID_Util.Helpers
             var config = ArrayConfigService.Load(array.BaseName);
             Console.WriteLine($"\n=== Array configuration: {DescribeArray(array)} ===");
 
-            config.Name = ReadValue("Friendly name", config.Name);
             config.FsLabel = ReadValue("Filesystem label", config.FsLabel);
             config.MountPoint = ReadValue("Mount point",
                 MountOptionsService.EffectiveArrayMountPoint(array.Name, config.MountPoint));
@@ -763,14 +762,6 @@ namespace RAID_Util.Helpers
             config.AlertDegraded = ReadBoolean("Alert when array is degraded", config.AlertDegraded);
             config.AlertDiskFail = ReadBoolean("Alert when a disk fails", config.AlertDiskFail);
             config.AlertSlowResync = ReadBoolean("Alert on slow resync", config.AlertSlowResync);
-
-            if (string.IsNullOrWhiteSpace(config.Name) ||
-                config.Name.Any(c => !char.IsLetterOrDigit(c) && c is not '-' and not '_'))
-            {
-                Console.WriteLine(
-                    "Friendly name must contain only letters, numbers, '-' and '_'. Configuration not saved.");
-                return;
-            }
 
             if (config.PersistMount)
             {

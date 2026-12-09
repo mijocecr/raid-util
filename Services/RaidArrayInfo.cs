@@ -169,28 +169,33 @@ public class RaidArrayInfo
     // CAPACIDADES DEL ARRAY
     // ============================================================
 
+    // mdadm y el scanner de metadata devuelven "RAID5"/"LINEAR" en mayúsculas,
+    // pero el nivel puede llegar como "raid5" o "RAID 5" desde otras fuentes.
+    // Normalizar aquí evita que las capacidades dependan del formato del texto.
+    private string NormalizedLevel =>
+        (Level ?? "").Replace(" ", "").Replace("-", "").ToUpperInvariant();
+
     public bool IsLinear =>
-        Level.Equals("linear", StringComparison.OrdinalIgnoreCase);
+        NormalizedLevel is "LINEAR" or "JBOD";
 
     public bool IsRaid0 =>
-        Level.Equals("raid0", StringComparison.OrdinalIgnoreCase);
+        NormalizedLevel == "RAID0";
 
     public bool SupportsDiskRemoval =>
-        Level is "raid1" or "raid5" or "raid6" or "raid10";
+        NormalizedLevel is "RAID1" or "RAID5" or "RAID6" or "RAID10";
 
     public bool SupportsFaultyMark =>
-        Level is "raid1" or "raid5" or "raid6" or "raid10";
+        NormalizedLevel is "RAID1" or "RAID5" or "RAID6" or "RAID10";
 
     public bool SupportsSpare =>
-        Level is "raid1" or "raid5" or "raid6" or "raid10";
+        NormalizedLevel is "RAID1" or "RAID5" or "RAID6" or "RAID10";
 
     public bool SupportsRecovery =>
-        Level is "raid1" or "raid5" or "raid6" or "raid10";
+        NormalizedLevel is "RAID1" or "RAID5" or "RAID6" or "RAID10";
 
-    
     public bool SupportsCheck =>
-        Level is "raid1" or "raid5" or "raid6" or "raid10";
+        NormalizedLevel is "RAID1" or "RAID5" or "RAID6" or "RAID10";
 
     public bool SupportsRepair =>
-        Level is "raid1" or "raid5" or "raid6" or "raid10";
+        NormalizedLevel is "RAID1" or "RAID5" or "RAID6" or "RAID10";
 }

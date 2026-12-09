@@ -1,8 +1,6 @@
 
 ---
-
-<img width="550" height="667" alt="raid-util" src="https://github.com/user-attachments/assets/028ba2d1-a7cb-4e04-9652-db21840e0b22" />
-
+<img width="550" height="667" alt="RAID-Util demo" src="docs/media/raid-util.gif" />
 
 
 ---
@@ -185,7 +183,7 @@ It focuses on reliability and does not modify any RAID configuration outside the
 
 ---
 
-<img width="1264" height="842" alt="image" src="https://github.com/user-attachments/assets/ffb8eadb-a45c-4087-9d95-3fe5d954f13b" />
+<img width="1264" height="842" alt="RAID-Util interface" src="docs/media/raid-util-poster.png" />
 
 
 

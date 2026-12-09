@@ -67,7 +67,6 @@ public static class ArrayConfigService
             // Compatibilidad con versiones antiguas
             // ============================
             cfg.MountPermissions ??= "755";
-            cfg.Name ??= "";
             cfg.FsLabel ??= "";
             cfg.MountPoint ??= "";
 

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -49,7 +48,6 @@ public partial class ArrayConfigWindow : Window
     {
         LogThread("LoadUI");
 
-        TxtName.Text = _config.Name;
         TxtFsLabel.Text = _config.FsLabel;
 
         TxtMountPoint.Text = MountOptionsService.EffectiveArrayMountPoint(
@@ -122,18 +120,6 @@ public partial class ArrayConfigWindow : Window
         LogThread("OnSaveClicked");
 
         // VALIDACIONES
-        if (string.IsNullOrWhiteSpace(TxtName.Text))
-        {
-            await ShowError("Array name cannot be empty.");
-            return;
-        }
-
-        if (!Regex.IsMatch(TxtName.Text, @"^[a-zA-Z0-9\-_]+$"))
-        {
-            await ShowError("Array name contains invalid characters.");
-            return;
-        }
-
         if (TgPersistMount.IsChecked == true)
         {
             var mp = TxtMountPoint.Text ?? "";
@@ -199,7 +185,6 @@ public partial class ArrayConfigWindow : Window
         Log("Saving config to memory");
         LogThread("SaveMemory");
 
-        _config.Name = TxtName.Text ?? "";
         _config.FsLabel = TxtFsLabel.Text ?? "";
 
         _config.MountPoint = TxtMountPoint.Text ?? "";

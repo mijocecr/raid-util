@@ -5,7 +5,6 @@ public class ArrayConfig
     // ============================
     // IDENTITY
     // ============================
-    public string Name { get; set; } = "";
     public string FsLabel { get; set; } = "";
 
     // ============================

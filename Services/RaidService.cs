@@ -825,6 +825,71 @@ public async Task<(bool Ok, string Message)> AutoAssembleDetailedAsync()
     }
 }
 
+/// <summary>
+/// Ensambla un array detenido concreto usando los discos que detecta el
+/// escáner de metadata, sin tocar el resto de arrays. Se le asigna un mdX libre
+/// igual que en el ensamblado automático.
+/// </summary>
+public async Task<(bool Ok, string Message)> AssembleArrayAsync(RaidArrayInfo array)
+{
+    if (array is null)
+        return (false, "Array not found.");
+
+    if (!array.IsStopped)
+        return (false, $"{array.Name} is already active.");
+
+    if (array.IsIncomplete)
+        return (false,
+            $"{array.Name} is missing {array.MissingDeviceCount} of " +
+            $"{array.ExpectedDeviceCount} disks. Connect the missing disks first.");
+
+    try
+    {
+        // Se vuelve a escanear para recuperar las rutas reales de los miembros
+        // (incluidas particiones), que el RaidArrayInfo detenido no conserva.
+        var activeUuids = await GetActiveArrayUuidsAsync();
+        var stopped = await RaidMetadataScanner.ScanAsync(activeUuids);
+
+        var target = stopped.FirstOrDefault(a =>
+            a.Path.Equals(array.Path, StringComparison.OrdinalIgnoreCase) ||
+            a.Name.Equals(array.Name, StringComparison.OrdinalIgnoreCase));
+
+        if (target is null)
+        {
+            return (false,
+                $"Could not find the member disks for {array.Name}. " +
+                "It may already be active.");
+        }
+
+        if (target.IsIncomplete)
+        {
+            return (false,
+                $"{array.Name} is missing {target.MissingDevices} of " +
+                $"{target.ExpectedDevices} disks. Connect the missing disks first.");
+        }
+
+        var mdName = GetNextFreeMdName();
+        var mdPath = "/dev/" + mdName;
+
+        var assembleArgs = new List<string> { "--assemble", mdPath };
+        assembleArgs.AddRange(target.Members.Select(m => m.Device));
+
+        var result = await ShellHelper.RunRootAsync(
+            ToolLocator.ResolveOrThrow("mdadm"), assembleArgs.ToArray());
+
+        await SystemIntegrationService.SettleDevicesAsync();
+
+        if (!result.Success)
+            return (false, $"Could not assemble {array.Name}: {SummarizeError(result.Stderr)}");
+
+        return (true, $"Assembled {array.Name} as {mdPath}.");
+    }
+    catch (Exception ex)
+    {
+        return (false, $"Unexpected error while assembling {array.Name}: {ex.Message}");
+    }
+}
+
 private static async Task<HashSet<string>> GetActiveArrayUuidsAsync()
 {
     var uuids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2057,10 +2122,88 @@ public bool KernelSupportsLinear()
             arrayPath = array != null ? array.Path : $"/dev/{arrayName}";
         }
 
-        var result = ShellHelper.RunRoot(
-            ToolLocator.ResolveOrThrow("mdadm"), "--readwrite", arrayPath);
+        var info = (await GetArraysAsync()).FirstOrDefault(a =>
+            a.Path == arrayPath ||
+            a.Name.Equals(arrayName, StringComparison.OrdinalIgnoreCase));
 
-        return result.ExitCode == 0;
+        if (info is null)
+        {
+            LogService.Error($"[RESYNC] Array '{arrayName}' not found.");
+            return false;
+        }
+
+        if (!info.SupportsRepair)
+        {
+            LogService.Error($"[RESYNC] {info.Level} does not support resync.");
+            return false;
+        }
+
+        if (info.IsOperationActive)
+        {
+            LogService.Error("[RESYNC] The array already has an operation in progress.");
+            return false;
+        }
+
+        var mdName = MdstatParser.NormalizeName(arrayPath);
+        if (string.IsNullOrWhiteSpace(mdName) ||
+            mdName.Contains('/') ||
+            mdName.Contains("..", StringComparison.Ordinal))
+        {
+            LogService.Error($"[RESYNC] Invalid array name '{arrayPath}'.");
+            return false;
+        }
+
+        var syncActionPath = $"/sys/block/{mdName}/md/sync_action";
+
+        if (!File.Exists(syncActionPath))
+        {
+            LogService.Error($"[RESYNC] {syncActionPath} is not available.");
+            return false;
+        }
+
+        var currentAction = File.ReadAllText(syncActionPath).Trim();
+        if (!currentAction.Equals("idle", StringComparison.OrdinalIgnoreCase))
+        {
+            LogService.Error($"[RESYNC] {mdName} is busy ({currentAction}).");
+            return false;
+        }
+
+        // mdadm --readwrite no inicia ningún resync: solo cambia el array a
+        // lectura/escritura. El kernel expone la orden real en sync_action.
+        var tee = ToolLocator.ResolveOrThrow("tee");
+        var resync = ShellHelper.RunRoot(tee, new[] { syncActionPath }, "resync\n");
+
+        if (!resync.Success)
+        {
+            LogService.Error(
+                $"[RESYNC] Could not write to {syncActionPath}: " +
+                SummarizeError(resync.Stderr));
+            return false;
+        }
+
+        await SystemIntegrationService.SettleDevicesAsync();
+
+        // Si el kernel vuelve a "idle" es que no había nada que resincronizar
+        // (array ya consistente) o la orden no llegó a arrancar.
+        var afterAction = "";
+        try
+        {
+            afterAction = File.ReadAllText(syncActionPath).Trim();
+        }
+        catch (Exception ex)
+        {
+            LogService.Debug($"[RESYNC] Could not read sync_action: {ex.Message}");
+        }
+
+        if (afterAction.Equals("idle", StringComparison.OrdinalIgnoreCase))
+        {
+            LogService.Warn(
+                $"[RESYNC] {mdName} reported idle after the request; nothing to resync.");
+            return false;
+        }
+
+        LogService.Info($"[RESYNC] Started on {mdName} ({afterAction}).");
+        return true;
     }
 
     public async Task<bool> ForceArrayCheckAsync(string arrayName)
@@ -2103,10 +2246,16 @@ public bool KernelSupportsLinear()
     // 3. Validaciones de seguridad
     // ============================================================
 
-    // RAID0 → NO soporta check
-    if (arrayInfo.Level == "raid0")
+    // RAID0 / linear → NO soporta check
+    if (arrayInfo.IsRaid0 || arrayInfo.IsLinear)
     {
-        LogService.Error("[CHECK] RAID0 does not support verification (--action=check).");
+        LogService.Error("[CHECK] This RAID level does not support verification (--action=check).");
+        return false;
+    }
+
+    if (!arrayInfo.SupportsCheck)
+    {
+        LogService.Error($"[CHECK] {arrayInfo.Level} does not support verification.");
         return false;
     }
 
@@ -2181,10 +2330,10 @@ public bool KernelSupportsLinear()
     // 3. Validaciones de seguridad
     // ============================================================
 
-    // RAID0 → NO se puede reparar
-    if (arrayInfo.Level == "raid0")
+    // RAID0 / linear → NO se puede reparar
+    if (arrayInfo.IsRaid0 || arrayInfo.IsLinear || !arrayInfo.SupportsRepair)
     {
-        LogService.Error("[REPAIR] RAID0 does not support repair.");
+        LogService.Error($"[REPAIR] {arrayInfo.Level} does not support repair.");
         return false;
     }
 

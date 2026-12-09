@@ -48,16 +48,56 @@ public static class MdadmService
     // ============================================================
     // CAMBIAR VELOCIDAD DE RESYNC
     // ============================================================
+    /// <summary>
+    /// Límites globales de resync (afectan a todos los arrays). Se usa como
+    /// fallback cuando el kernel no expone los límites por array.
+    /// </summary>
     public static void SetResyncSpeed(int min, int max)
     {
-        if (min < 0 || max < min)
-            throw new ArgumentOutOfRangeException(nameof(min), "Invalid resync speeds.");
+        ValidateResyncSpeed(min, max);
 
         // tee evita el intérprete y la redirección: el valor llega por stdin como
         // un argumento más del proceso, sin ">" ni comandos compuestos.
         var tee = ToolLocator.ResolveOrThrow("tee");
         ShellHelper.RunRoot(tee, new[] { "/proc/sys/dev/raid/speed_limit_min" }, min + "\n");
         ShellHelper.RunRoot(tee, new[] { "/proc/sys/dev/raid/speed_limit_max" }, max + "\n");
+    }
+
+    /// <summary>
+    /// Aplica los límites de resync solo al array indicado mediante
+    /// <c>/sys/block/mdX/md/sync_speed_min|max</c>. Devuelve false si el array
+    /// no está activo o el kernel no expone esos atributos.
+    /// </summary>
+    public static bool SetArrayResyncSpeed(string arrayName, int min, int max)
+    {
+        ValidateResyncSpeed(min, max);
+
+        var name = MdstatParser.NormalizeName(arrayName);
+        if (string.IsNullOrWhiteSpace(name) ||
+            name.Contains('/') ||
+            name.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var baseDir = $"/sys/block/{name}/md";
+        var minPath = $"{baseDir}/sync_speed_min";
+        var maxPath = $"{baseDir}/sync_speed_max";
+
+        if (!File.Exists(minPath) || !File.Exists(maxPath))
+            return false;
+
+        var tee = ToolLocator.ResolveOrThrow("tee");
+        var minResult = ShellHelper.RunRoot(tee, new[] { minPath }, min + "\n");
+        var maxResult = ShellHelper.RunRoot(tee, new[] { maxPath }, max + "\n");
+
+        return minResult.Success && maxResult.Success;
+    }
+
+    private static void ValidateResyncSpeed(int min, int max)
+    {
+        if (min < 0 || max < min)
+            throw new ArgumentOutOfRangeException(nameof(min), "Invalid resync speeds.");
     }
 
     // ============================================================
@@ -116,8 +156,10 @@ public static class MdadmService
     {
         var device = ResolveArrayPath(arrayName);
 
-        // Velocidad de resync
-        SetResyncSpeed(cfg.ResyncPriority, cfg.ResyncMaxSpeed);
+        // Los límites de velocidad son por array cuando el kernel expone
+        // sync_speed_min/max; si no, se conserva el comportamiento global.
+        if (!SetArrayResyncSpeed(arrayName, cfg.ResyncPriority, cfg.ResyncMaxSpeed))
+            SetResyncSpeed(cfg.ResyncPriority, cfg.ResyncMaxSpeed);
 
         // Read-only / Read-write
         var mdadm = ToolLocator.ResolveOrThrow("mdadm");
