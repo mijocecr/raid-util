@@ -12,7 +12,7 @@ body:
     attributes:
       label: RAID-Util version
       description: Shown in the title bar, the CLI, or the release you downloaded.
-      placeholder: "3.0.5"
+      placeholder: "3.0.6"
     validations:
       required: true
   - type: input
