@@ -79,18 +79,32 @@
             </StackPanel>
 
             <!-- FINAL BUTTONS -->
-            <Button x:Name="SaveSettingsButton"
-                    Content="Save Settings"
-                    Width="130"
-                    Height="34"
-                    HorizontalAlignment="Left"
-                    HorizontalContentAlignment="Center"
-                    Margin="0,6,0,0"
-                    Background="{DynamicResource BMWSurfaceBrush}"
-                    Foreground="{DynamicResource BMWTextBrush}"
-                    BorderBrush="{DynamicResource BMWAccentBrush}"
-                    BorderThickness="1"
-                    CornerRadius="6" />
+            <DockPanel LastChildFill="False" Margin="0,6,0,0">
+                <Button x:Name="SaveSettingsButton"
+                        Content="Save Settings"
+                        Width="130"
+                        Height="34"
+                        HorizontalContentAlignment="Center"
+                        Background="{DynamicResource BMWSurfaceBrush}"
+                        Foreground="{DynamicResource BMWTextBrush}"
+                        BorderBrush="{DynamicResource BMWAccentBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        DockPanel.Dock="Left" />
+
+                <Button x:Name="AboutButton"
+                        Content="About"
+                        Width="90"
+                        Height="34"
+                        HorizontalContentAlignment="Center"
+                        Margin="10,0,0,0"
+                        Background="{DynamicResource BMWSurfaceBrush}"
+                        Foreground="{DynamicResource BMWTextBrush}"
+                        BorderBrush="{DynamicResource BMWAccentBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        DockPanel.Dock="Right" />
+            </DockPanel>
 
             <TextBlock Text="The RAID section provides a dedicated advanced settings panel for each individual array."
                        TextWrapping="Wrap"

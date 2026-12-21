@@ -1,0 +1,125 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RAID_Util.Views.AboutDialog"
+        Width="520" Height="470"
+        MinWidth="460" MinHeight="420"
+        Title="About RAID-Util"
+        WindowStartupLocation="CenterOwner"
+        CanResize="False"
+        CanMinimize="False"
+        CanMaximize="False"
+        Background="{DynamicResource BMWBackgroundBrush}"
+        Foreground="{DynamicResource BMWTextBrush}"
+        KeyDown="OnWindowKeyDown">
+
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="avares://RAID-Util/Styles/BMWColors.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Border Margin="12"
+            Padding="16"
+            Background="{DynamicResource BMWSurfaceElevatedBrush}"
+            BorderBrush="{DynamicResource BMWBorderBrush}"
+            BorderThickness="1.4"
+            CornerRadius="10">
+
+        <DockPanel LastChildFill="True">
+
+            <StackPanel DockPanel.Dock="Bottom"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Center"
+                        Margin="0,14,0,0">
+                <Button Content="Close"
+                        Width="110"
+                        HorizontalContentAlignment="Center"
+                        Background="{DynamicResource BMWSurfaceBrush}"
+                        Foreground="{DynamicResource BMWTextBrush}"
+                        BorderBrush="{DynamicResource BMWAccentBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Click="OnClose"/>
+            </StackPanel>
+
+            <StackPanel Spacing="12">
+
+                <StackPanel Orientation="Horizontal" Spacing="14">
+                    <Image Source="/Assets/Icons/raid-util.png"
+                           Width="64" Height="64"
+                           Stretch="Uniform"/>
+                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                        <TextBlock Text="RAID-Util"
+                                   FontSize="26"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource BMWAccentBrush}"/>
+                        <TextBlock x:Name="VersionText"
+                                   Text="Version"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource BMWTextDimBrush}"/>
+                        <TextBlock Text="Manage software RAID arrays on Linux"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource BMWTextDimBrush}"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <TextBlock TextWrapping="Wrap"
+                           FontSize="12.5"
+                           Foreground="{DynamicResource BMWTextBrush}"
+                           Text="RAID-Util inspects disks and mdadm arrays, creates and assembles volumes, monitors rebuild progress and reviews system activity through a clear graphical interface, without requiring direct command-line use."/>
+
+                <Border Background="{DynamicResource BMWSurfaceBrush}"
+                        BorderBrush="{DynamicResource BMWBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10,8">
+                    <Grid RowDefinitions="Auto,Auto,Auto,Auto"
+                          ColumnDefinitions="100,*"
+                          RowSpacing="6">
+
+                        <TextBlock Grid.Row="0" Grid.Column="0"
+                                   Text="Author"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource BMWTextDimBrush}"/>
+                        <TextBlock Grid.Row="0" Grid.Column="1"
+                                   Text="Miguel Cerrato"
+                                   Foreground="{DynamicResource BMWTextBrush}"/>
+
+                        <TextBlock Grid.Row="1" Grid.Column="0"
+                                   Text="License"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource BMWTextDimBrush}"/>
+                        <TextBlock Grid.Row="1" Grid.Column="1"
+                                   Text="MIT"
+                                   Foreground="{DynamicResource BMWTextBrush}"/>
+
+                        <TextBlock Grid.Row="2" Grid.Column="0"
+                                   Text="Runtime"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource BMWTextDimBrush}"/>
+                        <TextBlock x:Name="RuntimeText"
+                                   Grid.Row="2" Grid.Column="1"
+                                   Text=""
+                                   Foreground="{DynamicResource BMWTextBrush}"/>
+
+                        <TextBlock Grid.Row="3" Grid.Column="0"
+                                   Text="Project"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource BMWTextDimBrush}"/>
+                        <SelectableTextBlock Grid.Row="3" Grid.Column="1"
+                                             Text="https://github.com/mijocecr/raid-util"
+                                             Foreground="{DynamicResource BMWTextBrush}"
+                                             TextWrapping="Wrap"/>
+                    </Grid>
+                </Border>
+
+                <TextBlock Text="User manuals and documentation are available in the project repository and in the installed docs directory."
+                           TextWrapping="Wrap"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource BMWTextDimBrush}"/>
+            </StackPanel>
+        </DockPanel>
+    </Border>
+</Window>

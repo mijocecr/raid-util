@@ -47,6 +47,7 @@ public partial class ConfigWindow : Window
     {
         BrowseLogsButton.Click += OnBrowseLogs;
         SaveSettingsButton.Click += OnSaveSettingsAsync;
+        AboutButton.Click += OnAbout;
     }
 
     // ============================================================
@@ -232,6 +233,14 @@ public partial class ConfigWindow : Window
         }
 
         LogService.Debug("[CONFIG] OnBrowseLogs EXIT");
+    }
+
+    // ============================================================
+    // ABOUT (solo lectura: no sondea nada ni cambia ajustes)
+    // ============================================================
+    private async void OnAbout(object? sender, RoutedEventArgs e)
+    {
+        await new AboutDialog().ShowDialog(this);
     }
 
     // ============================================================
