@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using RAID_Util.Services;
 
 namespace RAID_Util.Views;
@@ -37,6 +38,12 @@ public partial class LoadingDialog : Window
 
     public void SetMessage(string msg)
     {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => SetMessage(msg));
+            return;
+        }
+
         if (_messageBlock is not null)
             _messageBlock.Text = msg;
     }

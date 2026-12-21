@@ -93,11 +93,14 @@
                         DockPanel.Dock="Left" />
 
                 <Button x:Name="AboutButton"
-                        Content="About"
-                        Width="90"
+                        Content="&#x24D8;"
+                        ToolTip.Tip="About"
+                        Width="34"
                         Height="34"
+                        FontSize="20"
                         HorizontalContentAlignment="Center"
-                        Margin="10,0,0,0"
+                        VerticalContentAlignment="Center"
+                        Padding="0"
                         Background="{DynamicResource BMWSurfaceBrush}"
                         Foreground="{DynamicResource BMWTextBrush}"
                         BorderBrush="{DynamicResource BMWAccentBrush}"
