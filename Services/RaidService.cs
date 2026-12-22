@@ -2792,77 +2792,75 @@ public async Task<(bool Ok, string Message)> StopArraySafeAsync(string arrayName
 }
 
 
-    public async Task<bool> PersistMountAsync(RaidArrayInfo array)
-{
-    try
+    public Task<bool> PersistMountAsync(RaidArrayInfo array) => Task.Run(() =>
     {
-        DebugConsole.WriteLine("=== PersistMountAsync ===");
-        DebugConsole.WriteLine($"Array.Path = {array.Path}");
-        DebugConsole.WriteLine($"Array.Name = {array.Name}");
-
-        // Obtener UUID del filesystem
-        var uuidCmd = ShellHelper.RunRoot(
-            ToolLocator.ResolveOrThrow("blkid"), new[] { "-s", "UUID", "-o", "value", array.Path });
-        DebugConsole.WriteLine($"blkid exit = {uuidCmd.ExitCode}");
-        DebugConsole.WriteLine($"blkid stdout = {uuidCmd.Stdout}");
-        DebugConsole.WriteLine($"blkid stderr = {uuidCmd.Stderr}");
-
-        if (uuidCmd.ExitCode != 0 || string.IsNullOrWhiteSpace(uuidCmd.Stdout))
+        try
         {
-            DebugConsole.WriteLine("ERROR: blkid did not return a valid UUID.");
+            DebugConsole.WriteLine("=== PersistMountAsync ===");
+            DebugConsole.WriteLine($"Array.Path = {array.Path}");
+            DebugConsole.WriteLine($"Array.Name = {array.Name}");
+
+            // Obtener UUID del filesystem
+            var uuidCmd = ShellHelper.RunRoot(
+                ToolLocator.ResolveOrThrow("blkid"), new[] { "-s", "UUID", "-o", "value", array.Path });
+            DebugConsole.WriteLine($"blkid exit = {uuidCmd.ExitCode}");
+            DebugConsole.WriteLine($"blkid stdout = {uuidCmd.Stdout}");
+            DebugConsole.WriteLine($"blkid stderr = {uuidCmd.Stderr}");
+
+            if (uuidCmd.ExitCode != 0 || string.IsNullOrWhiteSpace(uuidCmd.Stdout))
+            {
+                DebugConsole.WriteLine("ERROR: blkid did not return a valid UUID.");
+                return false;
+            }
+
+            var uuid = uuidCmd.Stdout.Trim().ToLowerInvariant();
+            DebugConsole.WriteLine($"Detected UUID = {uuid}");
+
+            // Obtener filesystem TYPE
+            var fsCmd = ShellHelper.RunRoot(
+                ToolLocator.ResolveOrThrow("blkid"), new[] { "-s", "TYPE", "-o", "value", array.Path });
+            DebugConsole.WriteLine($"blkid TYPE exit = {fsCmd.ExitCode}");
+            DebugConsole.WriteLine($"blkid TYPE stdout = {fsCmd.Stdout}");
+            DebugConsole.WriteLine($"blkid TYPE stderr = {fsCmd.Stderr}");
+
+            if (fsCmd.ExitCode != 0 || string.IsNullOrWhiteSpace(fsCmd.Stdout))
+            {
+                DebugConsole.WriteLine("ERROR: blkid did not return a valid TYPE.");
+                return false;
+            }
+
+            var fsType = fsCmd.Stdout.Trim();
+            DebugConsole.WriteLine($"Detected fsType = {fsType}");
+
+            // Punto de montaje canónico y configuración compartida con GUI/CLI.
+            var cfg = ArrayConfigService.Load(array.BaseName);
+            var mountPoint = MountOptionsService.EffectiveArrayMountPoint(array.Name, cfg.MountPoint);
+            DebugConsole.WriteLine($"Creating mount point: {mountPoint}");
+            ShellHelper.RunRoot("mkdir", "-p", mountPoint);
+
+            // Una sola implementación de /etc/fstab para GUI, CLI y persistencia,
+            // con bloqueo para evitar carreras entre procesos.
+            FstabService.WriteEntry($"UUID={uuid}", mountPoint, fsType,
+                MountOptionsService.BuildOptions(cfg));
+
+            NotificadorLinux.Enviar("Persistent mount entry added successfully.", 6000, "info");
+
+            DebugConsole.WriteLine("=== PersistMountAsync DONE ===");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DebugConsole.WriteLine("EXCEPTION in PersistMountAsync:");
+            DebugConsole.WriteLine(ex.ToString());
             return false;
         }
-
-        var uuid = uuidCmd.Stdout.Trim().ToLowerInvariant();
-        DebugConsole.WriteLine($"Detected UUID = {uuid}");
-
-        // Obtener filesystem TYPE
-        var fsCmd = ShellHelper.RunRoot(
-            ToolLocator.ResolveOrThrow("blkid"), new[] { "-s", "TYPE", "-o", "value", array.Path });
-        DebugConsole.WriteLine($"blkid TYPE exit = {fsCmd.ExitCode}");
-        DebugConsole.WriteLine($"blkid TYPE stdout = {fsCmd.Stdout}");
-        DebugConsole.WriteLine($"blkid TYPE stderr = {fsCmd.Stderr}");
-
-        if (fsCmd.ExitCode != 0 || string.IsNullOrWhiteSpace(fsCmd.Stdout))
-        {
-            DebugConsole.WriteLine("ERROR: blkid did not return a valid TYPE.");
-            return false;
-        }
-
-        var fsType = fsCmd.Stdout.Trim();
-        DebugConsole.WriteLine($"Detected fsType = {fsType}");
-
-        // Punto de montaje canónico y configuración compartida con GUI/CLI.
-        var cfg = ArrayConfigService.Load(array.BaseName);
-        var mountPoint = MountOptionsService.EffectiveArrayMountPoint(array.Name, cfg.MountPoint);
-        DebugConsole.WriteLine($"Creating mount point: {mountPoint}");
-        ShellHelper.RunRoot("mkdir", "-p", mountPoint);
-
-        // Una sola implementación de /etc/fstab para GUI, CLI y persistencia,
-        // con bloqueo para evitar carreras entre procesos.
-        FstabService.WriteEntry($"UUID={uuid}", mountPoint, fsType,
-            MountOptionsService.BuildOptions(cfg));
-
-        NotificadorLinux.Enviar("Persistent mount entry added successfully.", 6000, "info");
-
-        
-
-        DebugConsole.WriteLine("=== PersistMountAsync DONE ===");
-        return true;
-    }
-    catch (Exception ex)
-    {
-        DebugConsole.WriteLine("EXCEPTION in PersistMountAsync:");
-        DebugConsole.WriteLine(ex.ToString());
-        return false;
-    }
-}
+    });
 
     
     
     
 public Task<bool> RemovePersistMountAsync(RaidArrayInfo array) =>
-    Task.FromResult(RemoveArrayFromFstab(array.Path));
+    Task.Run(() => RemoveArrayFromFstab(array.Path));
 
 
 
@@ -2889,6 +2887,9 @@ public Task<bool> RemovePersistMountAsync(RaidArrayInfo array) =>
             return false;
         }
     }
+
+    /// <summary>Versión asíncrona para no bloquear el hilo UI.</summary>
+    public Task<bool> IsPersistedAsync(RaidArrayInfo array) => Task.Run(() => IsPersisted(array));
 
     
 

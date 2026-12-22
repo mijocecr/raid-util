@@ -33,7 +33,15 @@
     <category>Utility</category>
   </categories>
 
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/mijocecr/raid-util/master/packaging/raid-util.png</image>
+      <caption>RAID Util main window</caption>
+    </screenshot>
+  </screenshots>
+
   <releases>
+    <release version="3.0.7" date="2026-12-22"/>
     <release version="3.0.6" date="2026-12-09"/>
     <release version="3.0.5" date="2026-12-09"/>
     <release version="3.0.4" date="2026-12-08"/>

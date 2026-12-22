@@ -79,25 +79,14 @@
             </StackPanel>
 
             <!-- FINAL BUTTONS -->
-            <DockPanel LastChildFill="False" Margin="0,6,0,0">
-                <Button x:Name="SaveSettingsButton"
-                        Content="Save Settings"
-                        Width="130"
-                        Height="34"
-                        HorizontalContentAlignment="Center"
-                        Background="{DynamicResource BMWSurfaceBrush}"
-                        Foreground="{DynamicResource BMWTextBrush}"
-                        BorderBrush="{DynamicResource BMWAccentBrush}"
-                        BorderThickness="1"
-                        CornerRadius="6"
-                        DockPanel.Dock="Left" />
-
+            <Grid ColumnDefinitions="Auto,*" Margin="0,6,0,0">
                 <Button x:Name="AboutButton"
-                        Content="&#x24D8;"
+                        Grid.Column="0"
+                        Content="ⓘ"
                         ToolTip.Tip="About"
                         Width="34"
                         Height="34"
-                        FontSize="20"
+                        FontSize="18"
                         HorizontalContentAlignment="Center"
                         VerticalContentAlignment="Center"
                         Padding="0"
@@ -105,9 +94,21 @@
                         Foreground="{DynamicResource BMWTextBrush}"
                         BorderBrush="{DynamicResource BMWAccentBrush}"
                         BorderThickness="1"
-                        CornerRadius="6"
-                        DockPanel.Dock="Right" />
-            </DockPanel>
+                        CornerRadius="6" />
+
+                <Button x:Name="SaveSettingsButton"
+                        Grid.Column="1"
+                        Content="Save Settings"
+                        Width="130"
+                        Height="34"
+                        HorizontalAlignment="Right"
+                        HorizontalContentAlignment="Center"
+                        Background="{DynamicResource BMWSurfaceBrush}"
+                        Foreground="{DynamicResource BMWTextBrush}"
+                        BorderBrush="{DynamicResource BMWAccentBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6" />
+            </Grid>
 
             <TextBlock Text="The RAID section provides a dedicated advanced settings panel for each individual array."
                        TextWrapping="Wrap"

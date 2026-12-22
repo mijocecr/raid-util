@@ -31,6 +31,7 @@ public partial class DisksView : UserControl
     private static CornerRadius _cardCornerRadius;
     private readonly List<RaidDiskInfo> _disks = new();
     private readonly ConcurrentDictionary<string, string> _temperatures = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _disksWithMountedChildren = new(StringComparer.Ordinal);
 
     public DisksView()
     {
@@ -135,9 +136,11 @@ public partial class DisksView : UserControl
             await Task.Run(() =>
             {
                 _disks.Clear();
+                _disksWithMountedChildren.Clear();
 
                 try
                 {
+                    var mountedDevices = ReadMountedDevices();
                     var list = DiskService.GetAllDisks();
                     LogService.Info($"[DISKSVIEW] Disks detected: {list.Count}");
 
@@ -421,7 +424,9 @@ public partial class DisksView : UserControl
         items.Add(new MenuItem { Header = "View Info", Tag = "info" });
         items.Add(new MenuItem { Header = "SMART", Tag = "smart" });
 
-        if (disk.IsSystemDisk || SystemDiskDetector.IsSystemDisk(disk.Name))
+        // IsSystemDisk ya se calcula al cargar (fuera del hilo UI). No
+        // relanzar la detección aquí para no bloquear al abrir el menú.
+        if (disk.IsSystemDisk)
         {
             menu.ItemsSource = items;
             return menu;
@@ -441,7 +446,7 @@ public partial class DisksView : UserControl
             return menu;
         }
 
-        if (HasMountedChildren(disk))
+        if (_disksWithMountedChildren.Contains(disk.Name))
         {
             menu.ItemsSource = items;
             return menu;
@@ -455,39 +460,27 @@ public partial class DisksView : UserControl
         return menu;
     }
 
-    private static bool HasMountedChildren(RaidDiskInfo disk)
+    private static HashSet<string> ReadMountedDevices()
     {
+        var mounted = new HashSet<string>(StringComparer.Ordinal);
         try
         {
-            if (disk.Children == null || disk.Children.Count == 0)
-                return false;
-
             if (!File.Exists("/proc/mounts"))
-                return false;
+                return mounted;
 
-            var lines = File.ReadAllLines("/proc/mounts");
-
-            foreach (var line in lines)
+            foreach (var line in File.ReadAllLines("/proc/mounts"))
             {
                 var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length < 2)
-                    continue;
-
-                var dev = parts[0];
-
-                foreach (var child in disk.Children)
-                {
-                    if (dev.Equals($"/dev/{child}", StringComparison.Ordinal))
-                        return true;
-                }
+                if (parts.Length >= 2)
+                    mounted.Add(parts[0]);
             }
         }
         catch
         {
-            return true;
+            // Best effort: absence of mount info should not break disk loading.
         }
 
-        return false;
+        return mounted;
     }
 
     private async void OnMenuClick(RaidDiskInfo disk, string? action)
@@ -626,7 +619,12 @@ public partial class DisksView : UserControl
             return;
         }
 
-        var ok = MountService.Unmount(disk.MountPath);
+        bool ok;
+        using (LoadingService.Show($"Unmounting /dev/{disk.Name}..."))
+        {
+            var mountPath = disk.MountPath;
+            ok = await UiOffload.RunAsync(() => MountService.Unmount(mountPath));
+        }
 
         if (!ok)
         {
@@ -650,7 +648,7 @@ public partial class DisksView : UserControl
         OperationResult result;
         using (LoadingService.Show($"Deep cleaning /dev/{disk.Name}..."))
         {
-            result = await DiskOperationsService.DeepCleanAsync(disk.Name);
+            result = await UiOffload.RunAsync(() => DiskOperationsService.DeepCleanAsync(disk.Name));
         }
 
         await ShowInfoDialog(result.Success ? "Deep Clean" : "Deep Clean failed", result.Message);
@@ -674,7 +672,7 @@ public partial class DisksView : UserControl
         OperationResult opResult;
         using (LoadingService.Show($"Initializing /dev/{disk.Name}..."))
         {
-            opResult = await DiskOperationsService.InitializeDiskAsync(disk.Name, fs, label);
+            opResult = await UiOffload.RunAsync(() => DiskOperationsService.InitializeDiskAsync(disk.Name, fs, label));
         }
 
         await ShowInfoDialog(opResult.Success ? "Disk Initialized" : "Disk initialization failed", opResult.Message);

@@ -711,13 +711,17 @@ public partial class RaidView : UserControl
             if (arrays is null)
                 return;
 
+            var persisted = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var arr in arrays)
+                persisted[arr.Name] = await RaidService.Instance.IsPersistedAsync(arr);
+
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (arrays.Count == 0 && _arrays.Count > 0)
                     return;
 
                 foreach (var arr in arrays)
-                    arr.PersistMount = RaidService.Instance.IsPersisted(arr);
+                    arr.PersistMount = persisted.TryGetValue(arr.Name, out var p) && p;
 
                 SetArrays(arrays);
                 BuildUI();
@@ -1027,6 +1031,9 @@ public partial class RaidView : UserControl
 
    private Control BuildMountOptions(RaidArrayInfo array)
     {
+        // Lectura de config y /proc/mounts: rápidas pero se ejecutan al
+        // construir el panel; se mantienen aquí solo como fallback. El estado
+        // fresco se recalcula en el click handler mediante UiOffload.
         var cfg = ArrayConfigService.Load(array.BaseName);
         var mountPoint = MountOptionsService.EffectiveArrayMountPoint(array.Name, cfg.MountPoint);
 
@@ -1071,14 +1078,23 @@ public partial class RaidView : UserControl
         {
             try
             {
-                if (MountService.IsMounted(mountPoint))
+                bool mounted;
+                using (LoadingService.Show(isMounted ? "Unmounting..." : "Mounting...", this.GetVisualRoot() as Window))
                 {
-                    MountService.Unmount(mountPoint);
-                }
-                else
-                {
-                    if (!MountService.Mount(array.Path, mountPoint, cfg))
-                        await ShowInfo("Error", $"Could not mount {array.Path} at {mountPoint}.");
+                    mounted = await UiOffload.RunAsync(() => MountService.IsMounted(mountPoint));
+                    if (mounted)
+                    {
+                        await UiOffload.RunAsync(() => MountService.Unmount(mountPoint));
+                    }
+                    else
+                    {
+                        var ok = await UiOffload.RunAsync(() => MountService.Mount(array.Path, mountPoint, cfg));
+                        if (!ok)
+                        {
+                            await ShowInfo("Error", $"Could not mount {array.Path} at {mountPoint}.");
+                            return;
+                        }
+                    }
                 }
 
                 BuildDetailPanel(array);
@@ -2204,10 +2220,14 @@ public partial class RaidView : UserControl
                         await disksTask ?? new List<RaidDiskInfo>());
                 });
 
+                var persisted = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                foreach (var arr in arrays)
+                    persisted[arr.Name] = await RaidService.Instance.IsPersistedAsync(arr);
+
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
                     foreach (var arr in arrays)
-                        arr.PersistMount = RaidService.Instance.IsPersisted(arr);
+                        arr.PersistMount = persisted.TryGetValue(arr.Name, out var p) && p;
 
                     SetArrays(arrays);
 
